@@ -1,0 +1,30 @@
+# sidemem 配置文件示例
+# 放置在 sidemem 二进制执行文件的同级目录下（命名为 config.toml）即可生效
+
+# 数据库存储路径（可选）。
+# 默认为二进制同级目录下的 "sidemem.db"；支持绝对路径或相对于二进制所在目录的相对路径。
+# db_path = "sidemem.db"
+
+# OpenAI 兼容 API Key（必填，也可通过环境变量 OPENAI_API_KEY 注入）
+# openai_api_key = "sk-..."
+
+# API 端点 Base URL（可选，默认 https://api.openai.com/v1）
+# 可指向第三方中转或本地 Ollama/vLLM (例如 "http://localhost:11434/v1")
+# openai_base_url = "https://api.openai.com/v1"
+
+# Embedding 模型名称（可选，默认 text-embedding-3-small）
+# openai_embedding_model = "text-embedding-3-small"
+
+# RAG 问答对话模型名称（可选，默认 gpt-4o-mini）
+# openai_chat_model = "gpt-4o-mini"
+
+# 文本切分与分块配置（基于 tiktoken BPE Tokens 计算，纯离线执行）
+# 目标 Token 块大小（可选，默认 400）
+# chunk_tokens = 400
+
+# 弹性容差上限（可选，默认 500）：达到 chunk_tokens 后若在上限内遇到完整句号/段落，允许吸附完整句子收尾
+# max_chunk_tokens = 500
+
+# 重叠步长 Token 数（可选，默认 60）：下一个 chunk 回退重叠量，同样保持完整句子边界
+# overlap_tokens = 60
+
