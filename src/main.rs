@@ -1,23 +1,30 @@
 mod chunking;
 mod config;
 mod db;
+mod indexer;
+mod mcp;
 mod openai;
+mod preview;
+mod progress;
+mod prompt;
+mod search;
+mod tokenizer;
+mod web;
 
 use std::{
-    env, fs,
+    env,
     path::{Path, PathBuf},
 };
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use sha2::{Digest, Sha256};
-use walkdir::WalkDir;
 
 use crate::{
-    chunking::split_text_with_options,
     config::AppConfig,
     db::{Database, SearchHit},
+    indexer::{IndexOutcome, index_path},
     openai::OpenAi,
+    search::search,
 };
 
 #[derive(Parser)]
@@ -30,6 +37,9 @@ struct Cli {
     // arg宏，long表示cli的长参数名，global表示所有顶层命令和子命令都能用，env表示没有--db指定的时候可以从环境变量中读取
     #[arg(long, global = true, env = "SIDEMEM_DB")]
     db: Option<PathBuf>,
+    /// 配置文件路径。默认读取可执行文件同级的 config.toml。
+    #[arg(long, global = true, env = "SIDEMEM_CONFIG")]
+    config: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -37,9 +47,19 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Add or update a Markdown/text file or recursively scan a directory.
-    Add { path: PathBuf },
+    Add {
+        path: PathBuf,
+        /// Also remove indexed documents under this directory that no longer exist on disk.
+        #[arg(long)]
+        prune: bool,
+    },
     /// Remove an indexed file by its original path.
     Remove { path: PathBuf },
+    /// Remove indexed documents whose source files no longer exist on disk.
+    Prune {
+        /// Optional directory prefix to scope pruning; defaults to all indexed documents.
+        path: Option<PathBuf>,
+    },
     /// List indexed documents.
     List,
     /// Search for relevant chunks.
@@ -55,16 +75,39 @@ enum Command {
         #[arg(short = 'k', long, default_value_t = 5)]
         limit: usize,
     },
+    /// Launch the local web console for browsing and querying the knowledge base.
+    Web {
+        /// Listen host. Defaults to 127.0.0.1 (loopback only).
+        #[arg(long)]
+        host: Option<String>,
+        /// Listen port. Defaults to 7788.
+        #[arg(long)]
+        port: Option<u16>,
+    },
+    /// Launch the MCP server over stdio.
+    Mcp,
 }
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    let config = AppConfig::load(cli.db)?;
+    let config = AppConfig::load(cli.db, cli.config)?;
     let mut db = Database::open(&config.db_path)
         .with_context(|| format!("could not open database at {}", config.db_path.display()))?;
 
     match cli.command {
-        Command::Add { path } => add_path(&mut db, &config, &path),
+        Command::Add { path, prune } => {
+            report_index(index_path(&mut db, &config, &path)?);
+            if prune {
+                let removed = prune_missing(&mut db, Some(&path))?;
+                for item in &removed {
+                    println!("Pruned {item}");
+                }
+                if !removed.is_empty() {
+                    println!("{} pruned.", removed.len());
+                }
+            }
+            Ok(())
+        }
         Command::Remove { path } => {
             let path = resolve_path(&path)?;
             if db.remove_document(&path)? {
@@ -72,6 +115,14 @@ fn main() -> Result<()> {
             } else {
                 println!("Not indexed: {}", path.display());
             }
+            Ok(())
+        }
+        Command::Prune { path } => {
+            let removed = prune_missing(&mut db, path.as_deref())?;
+            for item in &removed {
+                println!("Pruned {item}");
+            }
+            println!("{} pruned.", removed.len());
             Ok(())
         }
         Command::List => {
@@ -88,99 +139,45 @@ fn main() -> Result<()> {
         Command::Search { query, limit } => {
             validate_limit(limit)?;
             let client = OpenAi::from_config(&config)?;
-            db.validate_embedding_model(client.embedding_model())?;
-            let embedding = client.embed_one(&query)?;
-            let hits = db.search(&embedding, limit)?;
+            let hits = search(&db, &client, &query, limit)?;
             print_hits(&hits);
             Ok(())
         }
+        Command::Web { host, port } => web::serve(config, db, host, port),
+        Command::Mcp => mcp::serve(&mut db, &config),
         Command::Ask { query, limit } => {
             validate_limit(limit)?;
             let client = OpenAi::from_config(&config)?;
-            db.validate_embedding_model(client.embedding_model())?;
-            let embedding = client.embed_one(&query)?;
-            let hits = db.search(&embedding, limit)?;
+            let hits = search(&db, &client, &query, limit)?;
             if hits.is_empty() {
                 println!("No matching documents found.");
                 return Ok(());
             }
-            println!("{}", client.answer(&query, &hits)?);
+            client.answer_stream(&query, &hits, |token| {
+                print!("{token}");
+                use std::io::Write;
+                let _ = std::io::stdout().flush();
+                true
+            })?;
+            println!();
             Ok(())
         }
     }
 }
 
-fn add_path(db: &mut Database, config: &AppConfig, input: &Path) -> Result<()> {
-    let root = input
-        .canonicalize()
-        .with_context(|| format!("could not access {}", input.display()))?;
-    let files = if root.is_file() {
-        if !is_supported(&root) {
-            bail!("only .md and .txt files are supported: {}", root.display());
-        }
-        vec![root]
-    } else if root.is_dir() {
-        let mut files = Vec::new();
-        for entry in WalkDir::new(&root).follow_links(false) {
-            let entry = entry.with_context(|| format!("could not scan {}", root.display()))?;
-            if entry.file_type().is_file() && is_supported(entry.path()) {
-                files.push(entry.path().to_path_buf());
-            }
-        }
-        files.sort();
-        files
-    } else {
-        bail!("path is neither a file nor a directory: {}", root.display());
-    };
-
-    if files.is_empty() {
+/// 打印索引结果。
+///
+/// 索引流程本身在 `indexer` 模块中，CLI 与 MCP 共用；
+/// 这里只负责把结果渲染成 CLI 的输出格式。
+fn report_index(outcome: IndexOutcome) {
+    if !outcome.found_files {
         println!("No .md or .txt files found.");
-        return Ok(());
+        return;
     }
-
-    let mut client = None;
-    let mut indexed = 0usize;
-    let mut unchanged = 0usize;
-
-    for path in files {
-        let content = fs::read_to_string(&path)
-            .with_context(|| format!("could not read UTF-8 text file {}", path.display()))?;
-        let hash = format!("{:x}", Sha256::digest(content.as_bytes()));
-        if db.is_unchanged(&path, &hash)? {
-            unchanged += 1;
-            continue;
-        }
-
-        let chunks = split_text_with_options(
-            &content,
-            config.chunk_tokens,
-            config.max_chunk_tokens,
-            config.overlap_tokens,
-        );
-        let vectors = if chunks.is_empty() {
-            Vec::new()
-        } else {
-            if client.is_none() {
-                client = Some(OpenAi::from_config(config)?);
-            }
-            client
-                .as_ref()
-                .expect("client was initialized")
-                .embed(&chunks)?
-        };
-        db.upsert_document(
-            &path,
-            &hash,
-            &chunks,
-            &vectors,
-            client.as_ref().map(OpenAi::embedding_model).unwrap_or(""),
-        )?;
-        indexed += 1;
-        println!("Indexed {} ({} chunks)", path.display(), chunks.len());
+    for (path, chunks) in &outcome.indexed {
+        println!("Indexed {} ({} chunks)", path.display(), chunks);
     }
-
-    println!("{indexed} indexed, {unchanged} unchanged.");
-    Ok(())
+    println!("{}", outcome.summary());
 }
 
 fn print_hits(hits: &[SearchHit]) {
@@ -188,25 +185,8 @@ fn print_hits(hits: &[SearchHit]) {
         println!("No matching documents found.");
         return;
     }
-    for (index, hit) in hits.iter().enumerate() {
-        println!(
-            "{}. {} (distance {:.4})\n{}",
-            index + 1,
-            hit.path,
-            hit.distance,
-            hit.content
-        );
-    }
-}
-
-fn is_supported(path: &Path) -> bool {
-    matches!(
-        path.extension()
-            .and_then(|extension| extension.to_str())
-            .map(str::to_ascii_lowercase)
-            .as_deref(),
-        Some("md" | "txt")
-    )
+    // 渲染逻辑与 MCP 共用 `search::format_hits`。
+    println!("{}", crate::search::format_hits(hits));
 }
 
 fn resolve_path(path: &Path) -> Result<PathBuf> {
@@ -238,17 +218,31 @@ fn validate_limit(limit: usize) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn prune_missing(db: &mut Database, scope: Option<&Path>) -> Result<Vec<String>> {
+    let prefix = match scope {
+        Some(path) => Some(resolve_path(path)?),
+        None => None,
+    };
+    let mut removed = Vec::new();
+    for (doc_path, _) in db.list_documents()? {
+        let candidate = Path::new(&doc_path);
+        if let Some(prefix) = &prefix
+            && !candidate.starts_with(prefix)
+        {
+            continue;
+        }
+        if !candidate.exists() && db.remove_document(candidate)? {
+            removed.push(doc_path);
+        }
+    }
+    Ok(removed)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{is_supported, resolve_path, validate_limit};
-    use std::path::Path;
-
-    #[test]
-    fn supported_extensions_are_case_insensitive() {
-        assert!(is_supported(Path::new("notes.MD")));
-        assert!(is_supported(Path::new("notes.txt")));
-        assert!(!is_supported(Path::new("notes.pdf")));
-    }
+    use super::{Database, prune_missing, resolve_path, validate_limit};
+    use std::{fs, path::Path};
+    use tempfile::TempDir;
 
     #[test]
     fn result_limit_is_bounded() {
@@ -263,5 +257,67 @@ mod tests {
         let path = resolve_path(Path::new("./missing/../notes.md")).unwrap();
         assert!(path.is_absolute());
         assert!(path.ends_with("notes.md"));
+    }
+
+    #[test]
+    fn prune_removes_documents_whose_files_are_gone() {
+        let dir = TempDir::new().unwrap();
+        let db_path = dir.path().join("test.db");
+        let mut db = Database::open(&db_path).unwrap();
+
+        let kept = dir.path().join("kept.md");
+        let gone = dir.path().join("gone.md");
+        fs::write(&kept, "").unwrap();
+        fs::write(&gone, "").unwrap();
+
+        for path in [&kept, &gone] {
+            let canonical = path.canonicalize().unwrap();
+            db.upsert_document(&canonical, "hash", &serde_json::json!({}), &[], &[], "")
+                .unwrap();
+        }
+        fs::remove_file(&gone).unwrap();
+
+        let removed = prune_missing(&mut db, None).unwrap();
+        assert_eq!(removed.len(), 1);
+        assert!(removed[0].ends_with("gone.md"));
+
+        let remaining = db.list_documents().unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert!(remaining[0].0.ends_with("kept.md"));
+    }
+
+    #[test]
+    fn prune_scope_skips_documents_outside_the_prefix() {
+        let dir = TempDir::new().unwrap();
+        let db_path = dir.path().join("test.db");
+        let mut db = Database::open(&db_path).unwrap();
+
+        let inside_dir = dir.path().join("vault");
+        let outside_dir = dir.path().join("other");
+        fs::create_dir_all(&inside_dir).unwrap();
+        fs::create_dir_all(&outside_dir).unwrap();
+
+        let inside_gone = inside_dir.join("inside.md");
+        let outside_gone = outside_dir.join("outside.md");
+        fs::write(&inside_gone, "").unwrap();
+        fs::write(&outside_gone, "").unwrap();
+
+        for path in [&inside_gone, &outside_gone] {
+            let canonical = path.canonicalize().unwrap();
+            db.upsert_document(&canonical, "hash", &serde_json::json!({}), &[], &[], "")
+                .unwrap();
+        }
+        fs::remove_file(&inside_gone).unwrap();
+        fs::remove_file(&outside_gone).unwrap();
+
+        let removed = prune_missing(&mut db, Some(&inside_dir)).unwrap();
+        assert_eq!(removed.len(), 1, "only the in-scope document is pruned");
+        assert!(removed[0].ends_with("inside.md"));
+
+        // The out-of-scope ghost record survives until a full prune runs.
+        assert_eq!(db.list_documents().unwrap().len(), 1);
+        let all = prune_missing(&mut db, None).unwrap();
+        assert_eq!(all.len(), 1);
+        assert!(db.list_documents().unwrap().is_empty());
     }
 }
