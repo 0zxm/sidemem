@@ -3,7 +3,8 @@ use std::{path::Path, sync::Once};
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, params};
 
-// 静态全局原语，Once用于确保某个初始化操作只执行一次，通常用于线程安全的全局初始化
+use crate::chunking::Chunk;
+
 static REGISTER_SQLITE_VEC: Once = Once::new();
 
 type SqliteExtensionInit = unsafe extern "C" fn(
@@ -18,15 +19,23 @@ pub struct Database {
     embedding_model: Option<String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct SearchHit {
     pub path: String,
     pub content: String,
-    pub distance: f64,
+    /// 向量距离（越小越相似）。
+    ///
+    /// 纯关键词（FTS5）命中的片段没有向量距离，此时为 `None`。
+    /// 早期版本这里硬编码 `1.0`，会被当成真实距离展示给用户，属于误导性数据。
+    pub distance: Option<f64>,
+    pub score: f64,
+    #[allow(dead_code)]
+    pub doc_metadata: serde_json::Value,
+    pub chunk_metadata: serde_json::Value,
 }
 
 impl Database {
-    pub fn  open(path: &Path) -> Result<Self> {
+    pub fn open(path: &Path) -> Result<Self> {
         REGISTER_SQLITE_VEC.call_once(|| unsafe {
             let extension: SqliteExtensionInit =
                 std::mem::transmute::<*const (), SqliteExtensionInit>(
@@ -37,16 +46,13 @@ impl Database {
 
         if let Some(parent) = path
             .parent()
-            // Option<T>.filter方法首先会判断Optioin是否为Some，是就继续执行闭包，将Some(val)的val传入闭包执行返回bool值确定最后返回Some还是None
-            // filter方法的参数是一个闭包，闭包的参数是parent，不会转移所有权
-            .filter(|parent| !parent.as_os_str().is_empty())  // !!!这里is_empty()是判断父目录是否为空字符串，而不是判断目录是否存在
+            .filter(|parent| !parent.as_os_str().is_empty())
         {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("could not create {}", parent.display()))?;
         }
         let connection =
             Connection::open(path).with_context(|| format!("could not open {}", path.display()))?;
-        // SQLite默认不开启外键约束，需要通过PRAGMA命令手动开启
         connection.pragma_update(None, "foreign_keys", "ON")?;
         connection.execute_batch(
             r#"CREATE TABLE IF NOT EXISTS metadata (
@@ -57,14 +63,24 @@ impl Database {
                  id INTEGER PRIMARY KEY,
                  path TEXT NOT NULL UNIQUE,
                  content_hash TEXT NOT NULL,
+                 metadata TEXT NOT NULL DEFAULT '{}',
                  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
              );
              CREATE TABLE IF NOT EXISTS chunks (
                  id INTEGER PRIMARY KEY,
                  document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-                 content TEXT NOT NULL
+                 chunk_index INTEGER NOT NULL DEFAULT 0,
+                 content TEXT NOT NULL,
+                 metadata TEXT NOT NULL DEFAULT '{}'
+             );
+             CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
+                 content,
+                 tokenize = 'unicode61'
              );"#,
         )?;
+
+        // 兼容已有旧数据库结构迁移
+        migrate_schema_if_needed(&connection)?;
 
         let dimension = metadata_value(&connection, "embedding_dimension")?
             .map(|value| value.parse::<usize>())
@@ -98,7 +114,8 @@ impl Database {
         &mut self,
         path: &Path,
         hash: &str,
-        chunks: &[String],
+        doc_metadata: &serde_json::Value,
+        chunks: &[Chunk],
         vectors: &[Vec<f32>],
         model: &str,
     ) -> Result<()> {
@@ -119,12 +136,17 @@ impl Database {
         }
 
         let transaction = self.connection.transaction()?;
-        let path = path.to_string_lossy().into_owned();
+        let path_str = path.to_string_lossy().into_owned();
+        let doc_metadata_str = doc_metadata.to_string();
+
         let existing_id: Option<i64> = transaction
-            .query_row("SELECT id FROM documents WHERE path = ?1", [&path], |row| {
-                row.get(0)
-            })
+            .query_row(
+                "SELECT id FROM documents WHERE path = ?1",
+                [&path_str],
+                |row| row.get(0),
+            )
             .optional()?;
+
         let document_id = if let Some(id) = existing_id {
             let mut statement =
                 transaction.prepare("SELECT id FROM chunks WHERE document_id = ?1")?;
@@ -132,34 +154,60 @@ impl Database {
                 .query_map([id], |row| row.get::<_, i64>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             drop(statement);
+            let has_vec = has_vector_table(&transaction)?;
             for chunk_id in chunk_ids {
-                transaction.execute("DELETE FROM vec_items WHERE rowid = ?1", [chunk_id])?;
+                if has_vec {
+                    transaction.execute("DELETE FROM vec_items WHERE rowid = ?1", [chunk_id])?;
+                }
+                transaction.execute("DELETE FROM chunks_fts WHERE rowid = ?1", [chunk_id])?;
             }
             transaction.execute("DELETE FROM chunks WHERE document_id = ?1", [id])?;
             transaction.execute(
-                "UPDATE documents SET content_hash = ?1, updated_at = CURRENT_TIMESTAMP WHERE id = ?2",
-                params![hash, id],
+                "UPDATE documents SET content_hash = ?1, metadata = ?2, updated_at = CURRENT_TIMESTAMP WHERE id = ?3",
+                params![hash, doc_metadata_str, id],
             )?;
             id
         } else {
             transaction.execute(
-                "INSERT INTO documents(path, content_hash) VALUES (?1, ?2)",
-                params![path, hash],
+                "INSERT INTO documents(path, content_hash, metadata) VALUES (?1, ?2, ?3)",
+                params![path_str, hash, doc_metadata_str],
             )?;
             transaction.last_insert_rowid()
         };
 
-        for (content, vector) in chunks.iter().zip(vectors) {
-            transaction.execute(
-                "INSERT INTO chunks(document_id, content) VALUES (?1, ?2)",
-                params![document_id, content],
+        let chunk_count = chunks.len();
+        if chunk_count > 0 {
+            let mut insert_chunk = transaction.prepare(
+                "INSERT INTO chunks(document_id, chunk_index, content, metadata) VALUES (?1, ?2, ?3, ?4)",
             )?;
-            let chunk_id = transaction.last_insert_rowid();
-            transaction.execute(
-                "INSERT INTO vec_items(rowid, embedding) VALUES (?1, ?2)",
-                params![chunk_id, encode_vector(vector)],
-            )?;
+            let mut insert_fts =
+                transaction.prepare("INSERT INTO chunks_fts(rowid, content) VALUES (?1, ?2)")?;
+            let mut insert_vec = if has_vector_table(&transaction)? {
+                Some(
+                    transaction
+                        .prepare("INSERT INTO vec_items(rowid, embedding) VALUES (?1, ?2)")?,
+                )
+            } else {
+                None
+            };
+
+            for (chunk, vector) in chunks.iter().zip(vectors) {
+                insert_chunk.execute(params![
+                    document_id,
+                    chunk.chunk_index as i64,
+                    chunk.content,
+                    chunk.metadata.to_string(),
+                ])?;
+                let chunk_id = transaction.last_insert_rowid();
+                if let Some(statement) = insert_vec.as_mut() {
+                    statement.execute(params![chunk_id, encode_vector(vector)])?;
+                }
+                // 写入侧分词：把中文切成以空格分隔的词，供 unicode61 建立索引。
+                // 查询侧必须用同一个分词器处理后才能命中。
+                insert_fts.execute(params![chunk_id, crate::tokenizer::segment(&chunk.content)])?;
+            }
         }
+
         transaction.commit()?;
         Ok(())
     }
@@ -183,8 +231,12 @@ impl Database {
             .query_map([document_id], |row| row.get::<_, i64>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         drop(statement);
+        let has_vec = has_vector_table(&transaction)?;
         for chunk_id in chunk_ids {
-            transaction.execute("DELETE FROM vec_items WHERE rowid = ?1", [chunk_id])?;
+            if has_vec {
+                transaction.execute("DELETE FROM vec_items WHERE rowid = ?1", [chunk_id])?;
+            }
+            transaction.execute("DELETE FROM chunks_fts WHERE rowid = ?1", [chunk_id])?;
         }
         transaction.execute("DELETE FROM documents WHERE id = ?1", [document_id])?;
         transaction.commit()?;
@@ -203,14 +255,29 @@ impl Database {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// 纯向量检索（向后兼容）
+    #[allow(dead_code)]
     pub fn search(&self, query_vector: &[f32], limit: usize) -> Result<Vec<SearchHit>> {
+        self.search_hybrid("", query_vector, limit)
+    }
+
+    /// 混合检索（向量相似度 + FTS5 全文搜索，基于 RRF 融合打分）
+    pub fn search_hybrid(
+        &self,
+        query_text: &str,
+        query_vector: &[f32],
+        limit: usize,
+    ) -> Result<Vec<SearchHit>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
         if query_vector.is_empty() {
             bail!("query embedding is empty");
         }
         if let Some(dimension) = self.dimension {
             if query_vector.len() != dimension {
                 bail!(
-                    "query embedding has {} dimensions, but this database uses {dimension}; check OPENAI_EMBEDDING_MODEL",
+                    "query embedding has {} dimensions, but this database uses {dimension}; check EMBEDDING_MODEL and EMBEDDING_DIMENSIONS",
                     query_vector.len()
                 );
             }
@@ -218,8 +285,23 @@ impl Database {
             return Ok(Vec::new());
         }
 
-        let mut statement = self.connection.prepare(
-            "SELECT d.path, c.content, v.distance
+        struct Candidate {
+            path: String,
+            content: String,
+            distance: Option<f64>,
+            rrf_score: f64,
+            doc_metadata: serde_json::Value,
+            chunk_metadata: serde_json::Value,
+        }
+
+        let mut candidates: std::collections::HashMap<i64, Candidate> =
+            std::collections::HashMap::new();
+
+        let candidate_k = (limit * 2).max(10) as i64;
+
+        // 1. 向量相似度召回
+        let mut vec_stmt = self.connection.prepare(
+            "SELECT c.id, d.path, c.content, v.distance, d.metadata, c.metadata
              FROM vec_items v
              JOIN chunks c ON c.id = v.rowid
              JOIN documents d ON d.id = c.document_id
@@ -227,15 +309,112 @@ impl Database {
              ORDER BY v.distance
              LIMIT ?2",
         )?;
-        let hits =
-            statement.query_map(params![encode_vector(query_vector), limit as i64], |row| {
-                Ok(SearchHit {
-                    path: row.get(0)?,
-                    content: row.get(1)?,
-                    distance: row.get(2)?,
-                })
+
+        let vec_rows =
+            vec_stmt.query_map(params![encode_vector(query_vector), candidate_k], |row| {
+                let chunk_id: i64 = row.get(0)?;
+                let path: String = row.get(1)?;
+                let content: String = row.get(2)?;
+                let distance: f64 = row.get(3)?;
+                let doc_meta_raw: String = row.get(4)?;
+                let chunk_meta_raw: String = row.get(5)?;
+                Ok((
+                    chunk_id,
+                    path,
+                    content,
+                    distance,
+                    doc_meta_raw,
+                    chunk_meta_raw,
+                ))
             })?;
-        Ok(hits.collect::<rusqlite::Result<Vec<_>>>()?)
+
+        for (rank, row) in vec_rows.enumerate() {
+            let (chunk_id, path, content, distance, doc_meta_raw, chunk_meta_raw) = row?;
+            let doc_meta = serde_json::from_str(&doc_meta_raw).unwrap_or(serde_json::Value::Null);
+            let chunk_meta =
+                serde_json::from_str(&chunk_meta_raw).unwrap_or(serde_json::Value::Null);
+            let rrf = 1.0 / (60.0 + (rank + 1) as f64);
+            candidates.insert(
+                chunk_id,
+                Candidate {
+                    path,
+                    content,
+                    distance: Some(distance),
+                    rrf_score: rrf,
+                    doc_metadata: doc_meta,
+                    chunk_metadata: chunk_meta,
+                },
+            );
+        }
+
+        // 2. FTS5 全文关键词检索召回（如查询文本非空）
+        let fts_query = sanitize_fts5_query(query_text);
+        if !fts_query.is_empty()
+            && let Ok(mut fts_stmt) = self.connection.prepare(
+                "SELECT c.id, d.path, c.content, d.metadata, c.metadata
+                 FROM chunks_fts f
+                 JOIN chunks c ON c.id = f.rowid
+                 JOIN documents d ON d.id = c.document_id
+                 WHERE chunks_fts MATCH ?1
+                 ORDER BY rank
+                 LIMIT ?2",
+            )
+            && let Ok(fts_rows) = fts_stmt.query_map(params![fts_query, candidate_k], |row| {
+                let chunk_id: i64 = row.get(0)?;
+                let path: String = row.get(1)?;
+                let content: String = row.get(2)?;
+                let doc_meta_raw: String = row.get(3)?;
+                let chunk_meta_raw: String = row.get(4)?;
+                Ok((chunk_id, path, content, doc_meta_raw, chunk_meta_raw))
+            })
+        {
+            for (rank, row) in fts_rows.enumerate() {
+                if let Ok((chunk_id, path, content, doc_meta_raw, chunk_meta_raw)) = row {
+                    let rrf = 1.0 / (60.0 + (rank + 1) as f64);
+                    if let Some(existing) = candidates.get_mut(&chunk_id) {
+                        existing.rrf_score += rrf;
+                    } else {
+                        let doc_meta =
+                            serde_json::from_str(&doc_meta_raw).unwrap_or(serde_json::Value::Null);
+                        let chunk_meta = serde_json::from_str(&chunk_meta_raw)
+                            .unwrap_or(serde_json::Value::Null);
+                        candidates.insert(
+                            chunk_id,
+                            Candidate {
+                                path,
+                                content,
+                                // 纯关键词命中没有向量距离，留空而不是伪造一个 1.0。
+                                distance: None,
+                                rrf_score: rrf,
+                                doc_metadata: doc_meta,
+                                chunk_metadata: chunk_meta,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+
+        let mut hit_list: Vec<Candidate> = candidates.into_values().collect();
+        // 按照 RRF 综合评分由高到低排序
+        hit_list.sort_by(|a, b| {
+            b.rrf_score
+                .partial_cmp(&a.rrf_score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        hit_list.truncate(limit);
+
+        Ok(hit_list
+            .into_iter()
+            .map(|c| SearchHit {
+                path: c.path,
+                content: c.content,
+                distance: c.distance,
+                score: c.rrf_score,
+                doc_metadata: c.doc_metadata,
+                chunk_metadata: c.chunk_metadata,
+            })
+            .collect())
     }
 
     pub fn validate_embedding_model(&self, model: &str) -> Result<()> {
@@ -275,12 +454,127 @@ impl Database {
     }
 }
 
+fn migrate_schema_if_needed(connection: &Connection) -> Result<()> {
+    let mut stmt = connection.prepare("PRAGMA table_info(documents)")?;
+    let doc_cols = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .filter_map(Result::ok)
+        .collect::<Vec<_>>();
+    drop(stmt);
+
+    if !doc_cols.iter().any(|name| name == "metadata") {
+        connection.execute_batch(
+            "ALTER TABLE documents ADD COLUMN metadata TEXT NOT NULL DEFAULT '{}';",
+        )?;
+    }
+
+    let mut stmt = connection.prepare("PRAGMA table_info(chunks)")?;
+    let chunk_cols = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .filter_map(Result::ok)
+        .collect::<Vec<_>>();
+    drop(stmt);
+
+    if !chunk_cols.iter().any(|name| name == "chunk_index") {
+        connection.execute_batch(
+            "ALTER TABLE chunks ADD COLUMN chunk_index INTEGER NOT NULL DEFAULT 0;",
+        )?;
+    }
+    if !chunk_cols.iter().any(|name| name == "metadata") {
+        connection
+            .execute_batch("ALTER TABLE chunks ADD COLUMN metadata TEXT NOT NULL DEFAULT '{}';")?;
+    }
+
+    backfill_fts(connection)?;
+
+    Ok(())
+}
+
+/// 确保 FTS 索引与 `chunks` 表一致，并使用**分词后的文本**。
+///
+/// 两种需要修复的情况：
+/// 1. 缺少 FTS 记录（旧库升级）
+/// 2. FTS 里存的是未分词的原文（分词器上线前的旧库）
+///
+/// 判据：对同一 chunk，若 FTS 内容与其原文一致，说明尚未分词，需要重建。
+/// 用 `fts_meta` 记录分词版本，避免对已处理的库反复全量重建。
+fn backfill_fts(connection: &Connection) -> Result<()> {
+    const TOKENIZER_VERSION: &str = "jieba-1";
+
+    let current = metadata_value(connection, "fts_tokenizer")?;
+    if current.as_deref() == Some(TOKENIZER_VERSION) {
+        return Ok(());
+    }
+
+    let transaction = connection.unchecked_transaction()?;
+    transaction.execute("DELETE FROM chunks_fts", [])?;
+
+    let chunks: Vec<(i64, String)> = {
+        let mut statement = transaction.prepare("SELECT id, content FROM chunks")?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+
+    {
+        let mut insert =
+            transaction.prepare("INSERT INTO chunks_fts(rowid, content) VALUES (?1, ?2)")?;
+        for (id, content) in &chunks {
+            insert.execute(params![id, crate::tokenizer::segment(content)])?;
+        }
+    }
+
+    set_metadata(&transaction, "fts_tokenizer", TOKENIZER_VERSION)?;
+    transaction.commit()?;
+    Ok(())
+}
+
+fn has_vector_table(connection: &Connection) -> Result<bool> {
+    let exists: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'vec_items')",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(exists)
+}
+
+/// 单块向量的目标字节数：约 1 MB。
+///
+/// sqlite-vec 按块预分配空间，默认 `chunk_size = 1024`。在高维模型下这会让
+/// 单块非常庞大（4096 维时 1024 × 16 KB = 16 MB），即使库里只有几条向量
+/// 也要占满一个块。按维度反算块大小后，单块稳定在 1 MB 左右。
+const TARGET_BLOCK_BYTES: usize = 1024 * 1024;
+
+/// 计算适合当前维度的 `chunk_size`。
+///
+/// 约束来自 sqlite-vec 本身：
+/// - 必须是 8 的倍数，否则建表报 `chunk_size must be divisible by 8`
+/// - 必须为正数
+/// - 上限保持默认的 1024，避免单个高维块过大
+///
+/// 结果对同一维度是确定值，便于测试与排障。
+fn vector_chunk_size(dimension: usize) -> usize {
+    const MIN_CHUNK: usize = 8;
+    const MAX_CHUNK: usize = 1024;
+
+    let bytes_per_vector = dimension.saturating_mul(4);
+    if bytes_per_vector == 0 {
+        return MIN_CHUNK;
+    }
+
+    let raw = TARGET_BLOCK_BYTES / bytes_per_vector;
+    let clamped = raw.clamp(MIN_CHUNK, MAX_CHUNK);
+    // 向下取整到 8 的倍数，保证满足 sqlite-vec 的约束。
+    (clamped / 8 * 8).max(MIN_CHUNK)
+}
+
 fn create_vector_table(connection: &Connection, dimension: usize) -> Result<()> {
     if dimension == 0 {
         bail!("embedding dimension must be greater than zero");
     }
+    let chunk_size = vector_chunk_size(dimension);
     connection.execute_batch(&format!(
-        "CREATE VIRTUAL TABLE IF NOT EXISTS vec_items USING vec0(embedding float[{dimension}]);"
+        "CREATE VIRTUAL TABLE IF NOT EXISTS vec_items \
+         USING vec0(embedding float[{dimension}], chunk_size={chunk_size});"
     ))?;
     Ok(())
 }
@@ -309,10 +603,25 @@ fn encode_vector(vector: &[f32]) -> Vec<u8> {
         .collect()
 }
 
+fn sanitize_fts5_query(query: &str) -> String {
+    // 用与写入侧相同的分词器切词，否则中文词永远对不上索引。
+    let tokens: Vec<String> = crate::tokenizer::segment_words(query)
+        .into_iter()
+        .map(|word| format!("\"{}\"", word.replace('"', "\"\"")))
+        .collect();
+
+    if tokens.is_empty() {
+        String::new()
+    } else {
+        tokens.join(" OR ")
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Database;
     use std::path::Path;
+
+    use super::*;
 
     #[test]
     fn documents_can_be_indexed_searched_updated_and_removed() {
@@ -321,21 +630,31 @@ mod tests {
         let file_path = directory.path().join("note.md");
         let mut db = Database::open(&db_path).unwrap();
         let path = Path::new(&file_path);
-        let chunks = vec!["local knowledge".to_owned()];
+        let chunks = vec![Chunk::new("local knowledge", 0, 1, 1)];
         let vectors = vec![vec![1.0, 0.0, 0.0]];
 
-        db.upsert_document(path, "hash-1", &chunks, &vectors, "test-model")
-            .unwrap();
+        db.upsert_document(
+            path,
+            "hash-1",
+            &serde_json::json!({"file_type": "md"}),
+            &chunks,
+            &vectors,
+            "test-model",
+        )
+        .unwrap();
         assert!(!db.is_unchanged(path, "different").unwrap());
         assert!(db.is_unchanged(path, "hash-1").unwrap());
         let hits = db.search(&[1.0, 0.0, 0.0], 5).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].content, "local knowledge");
+        assert_eq!(hits[0].doc_metadata["file_type"], "md");
+        assert_eq!(hits[0].chunk_metadata["start_line"], 1);
 
         db.upsert_document(
             path,
             "hash-2",
-            &["updated note".to_owned()],
+            &serde_json::json!({"file_type": "md"}),
+            &[Chunk::new("updated note", 0, 1, 1)],
             &[vec![0.0, 1.0, 0.0]],
             "test-model",
         )
@@ -354,7 +673,8 @@ mod tests {
         db.upsert_document(
             Path::new("/tmp/a.md"),
             "hash",
-            &["a".to_owned()],
+            &serde_json::json!({}),
+            &[Chunk::new("a", 0, 1, 1)],
             &[vec![1.0, 0.0]],
             "model-a",
         )
@@ -363,11 +683,28 @@ mod tests {
         let result = db.upsert_document(
             Path::new("/tmp/b.md"),
             "hash",
-            &["b".to_owned()],
+            &serde_json::json!({}),
+            &[Chunk::new("b", 0, 1, 1)],
             &[vec![0.0, 1.0]],
             "model-b",
         );
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn empty_documents_can_be_indexed_before_vector_table_exists() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&directory.path().join("test.db")).unwrap();
+        let path = Path::new("/tmp/empty.md");
+
+        // 首次建库时向量表尚不存在，0 chunk 文档也应能正常写入与删除。
+        db.upsert_document(path, "hash", &serde_json::json!({}), &[], &[], "")
+            .unwrap();
+        assert_eq!(
+            db.list_documents().unwrap(),
+            vec![(path.to_string_lossy().into_owned(), 0)]
+        );
+        assert!(db.remove_document(path).unwrap());
     }
 
     #[test]
@@ -379,7 +716,8 @@ mod tests {
             db.upsert_document(
                 Path::new("/tmp/persistent.md"),
                 "hash",
-                &["persistent content".to_owned()],
+                &serde_json::json!({}),
+                &[Chunk::new("persistent content", 0, 1, 1)],
                 &[vec![0.25, 0.75]],
                 "test-model",
             )
@@ -387,8 +725,306 @@ mod tests {
         }
 
         let db = Database::open(&db_path).unwrap();
-        let hits = db.search(&[0.25, 0.75], 5).unwrap();
+        let hits = db.search(&[0.25, 0.75], 1).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].content, "persistent content");
+    }
+
+    /// 中文查询必须能命中 FTS：这是引入 jieba 分词的核心目标。
+    #[test]
+    fn chinese_keywords_are_matchable_in_fts() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&directory.path().join("cn.db")).unwrap();
+        let chunks = vec![
+            Chunk::new("先执行 add 命令索引文档，再执行 search 检索", 0, 1, 2),
+            Chunk::new("向量维度由首次写入的嵌入模型决定", 1, 3, 4),
+        ];
+        let vectors = vec![vec![1.0, 0.0], vec![0.0, 1.0]];
+        db.upsert_document(
+            Path::new("/tmp/cn.md"),
+            "hash",
+            &serde_json::json!({}),
+            &chunks,
+            &vectors,
+            "test-model",
+        )
+        .unwrap();
+
+        // 中文二字词，unicode61 时代命中 0
+        let fts_hits: i64 = db
+            .connection
+            .query_row(
+                "SELECT COUNT(*) FROM chunks_fts WHERE chunks_fts MATCH ?1",
+                ["\"索引\""],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(fts_hits > 0, "「索引」应在分词后命中 FTS");
+
+        let fts_hits: i64 = db
+            .connection
+            .query_row(
+                "SELECT COUNT(*) FROM chunks_fts WHERE chunks_fts MATCH ?1",
+                ["\"文档\""],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(fts_hits > 0, "「文档」应在分词后命中 FTS");
+    }
+
+    /// 旧库的 FTS 保存的是未分词原文，升级后应自动重建并使用分词结果。
+    #[test]
+    fn legacy_unsegmented_fts_is_rebuilt_on_open() {
+        let directory = tempfile::tempdir().unwrap();
+        let db_path = directory.path().join("legacy.db");
+
+        {
+            let mut db = Database::open(&db_path).unwrap();
+            db.upsert_document(
+                Path::new("/tmp/legacy.md"),
+                "hash",
+                &serde_json::json!({}),
+                &[Chunk::new("命令索引文档", 0, 1, 1)],
+                &[vec![1.0, 0.0]],
+                "test-model",
+            )
+            .unwrap();
+
+            // 模拟旧版本行为：FTS 存原文、且无分词版本标记。
+            db.connection.execute("DELETE FROM chunks_fts", []).unwrap();
+            db.connection
+                .execute(
+                    "INSERT INTO chunks_fts(rowid, content) SELECT id, content FROM chunks",
+                    [],
+                )
+                .unwrap();
+            db.connection
+                .execute("DELETE FROM metadata WHERE key = 'fts_tokenizer'", [])
+                .unwrap();
+
+            // 未分词时「索引」命中 0
+            let before: i64 = db
+                .connection
+                .query_row(
+                    "SELECT COUNT(*) FROM chunks_fts WHERE chunks_fts MATCH ?1",
+                    ["\"索引\""],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(before, 0, "前置条件：未分词状态下不应命中");
+        }
+
+        // 重新打开触发回填
+        let db = Database::open(&db_path).unwrap();
+        let after: i64 = db
+            .connection
+            .query_row(
+                "SELECT COUNT(*) FROM chunks_fts WHERE chunks_fts MATCH ?1",
+                ["\"索引\""],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(after > 0, "重新打开后应自动分词并命中");
+    }
+
+    /// chunk_size 必须满足 sqlite-vec 的约束：正数且为 8 的倍数。
+    #[test]
+    fn chunk_size_is_multiple_of_eight() {
+        for dimension in [1, 8, 128, 384, 768, 1024, 1536, 3072, 4096, 8192, 16384] {
+            let chunk = vector_chunk_size(dimension);
+            assert!(chunk > 0, "{dimension} 维应得到正数");
+            assert_eq!(chunk % 8, 0, "{dimension} 维 -> {chunk} 不是 8 的倍数");
+            assert!(chunk <= 1024, "{dimension} 维 -> {chunk} 超过上限 1024");
+        }
+    }
+
+    /// 单块大小应接近 1 MB，且在高维下也成立。
+    #[test]
+    fn block_size_stays_near_one_megabyte() {
+        for dimension in [768, 1024, 1536, 3072, 4096, 8192] {
+            let chunk = vector_chunk_size(dimension);
+            let block = chunk * dimension * 4;
+            let mb = block as f64 / 1_048_576.0;
+            assert!(
+                (0.5..=1.1).contains(&mb),
+                "{dimension} 维单块 {mb:.2} MB，偏离 1 MB 目标"
+            );
+        }
+    }
+
+    /// 默认 1024 条会让 4096 维单块达到 16 MB；改动后应显著变小。
+    #[test]
+    fn high_dimension_block_is_far_smaller_than_default() {
+        let dimension = 4096;
+        let old = 1024 * dimension * 4; // 默认 chunk_size=1024
+        let new = vector_chunk_size(dimension) * dimension * 4;
+        assert!(
+            new * 8 < old,
+            "4096 维新单块应远小于默认值：new={new} old={old}"
+        );
+    }
+
+    /// 建表语句应真的写入 chunk_size 参数。
+    #[test]
+    fn create_table_records_chunk_size() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = Database::open(&directory.path().join("t.db")).unwrap();
+        create_vector_table(&db.connection, 4096).unwrap();
+
+        let sql: String = db
+            .connection
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE name = 'vec_items'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(
+            sql.contains("chunk_size="),
+            "建表语句应包含 chunk_size：{sql}"
+        );
+        assert!(
+            sql.contains(&format!("chunk_size={}", vector_chunk_size(4096))),
+            "chunk_size 应与计算结果一致：{sql}"
+        );
+    }
+
+    /// 块大小只影响存储布局，不应改变检索结果。
+    #[test]
+    fn search_results_are_independent_of_chunk_size() {
+        let results: Vec<Vec<(String, Option<f64>)>> = [8usize, 64, 1024]
+            .into_iter()
+            .map(|chunk_size| {
+                let directory = tempfile::tempdir().unwrap();
+                let mut db = Database::open(&directory.path().join("t.db")).unwrap();
+
+                // 手动按指定 chunk_size 建表，绕过自适应逻辑。
+                db.connection
+                    .execute_batch(&format!(
+                        "CREATE VIRTUAL TABLE IF NOT EXISTS vec_items \
+                         USING vec0(embedding float[4], chunk_size={chunk_size});"
+                    ))
+                    .unwrap();
+                db.dimension = Some(4);
+
+                let chunks: Vec<Chunk> = (0..10)
+                    .map(|i| Chunk::new(format!("内容 {i}"), i, i + 1, i + 1))
+                    .collect();
+                let vectors: Vec<Vec<f32>> = (0..10)
+                    .map(|i| {
+                        let base = i as f32;
+                        vec![base, 1.0, 0.5, 0.25]
+                    })
+                    .collect();
+                db.upsert_document(
+                    Path::new("/tmp/x.md"),
+                    "hash",
+                    &serde_json::json!({}),
+                    &chunks,
+                    &vectors,
+                    "m",
+                )
+                .unwrap();
+
+                db.search(&[0.0, 1.0, 0.5, 0.25], 5)
+                    .unwrap()
+                    .into_iter()
+                    .map(|hit| (hit.content, hit.distance))
+                    .collect()
+            })
+            .collect();
+
+        for pair in results.windows(2) {
+            assert_eq!(
+                pair[0].len(),
+                pair[1].len(),
+                "不同 chunk_size 下命中数应一致"
+            );
+            for (a, b) in pair[0].iter().zip(pair[1].iter()) {
+                assert_eq!(a.0, b.0, "命中内容顺序应一致");
+                match (a.1, b.1) {
+                    (Some(x), Some(y)) => {
+                        assert!((x - y).abs() < 1e-6, "distance 应一致：{x} vs {y}")
+                    }
+                    (None, None) => {}
+                    other => panic!("distance 的可空性应一致：{other:?}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hybrid_search_boosts_fts_exact_matches() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&directory.path().join("test.db")).unwrap();
+        let chunks = vec![
+            Chunk::new("Rust SQLite 数据库存储架构", 0, 1, 2),
+            Chunk::new("Python 机器学习大模型算法", 1, 3, 4),
+        ];
+        let vectors = vec![vec![1.0, 0.0], vec![0.0, 1.0]];
+        db.upsert_document(
+            Path::new("/tmp/doc.md"),
+            "hash",
+            &serde_json::json!({}),
+            &chunks,
+            &vectors,
+            "test-model",
+        )
+        .unwrap();
+
+        // 即使向量靠近 Python，如果关键词是 SQLite，通过 hybrid 搜索会匹配并提升排名
+        let hits = db.search_hybrid("SQLite", &[0.1, 0.9], 2).unwrap();
+        assert_eq!(hits.len(), 2);
+        assert!(hits[0].content.contains("SQLite"));
+    }
+
+    /// 纯关键词命中的片段没有向量距离，`distance` 必须是 `None`。
+    ///
+    /// 早期版本硬编码 `1.0`，会被 CLI 打印成看似真实的向量距离。
+    #[test]
+    fn fts_only_hits_have_no_vector_distance() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&directory.path().join("test.db")).unwrap();
+
+        // 关键构造：目标片段在**向量**上离查询最远，因此不会进入向量召回的
+        // top-k（candidate_k = max(limit * 2, 10)）；它只能靠 FTS 关键词进来。
+        // 若候选片段太少，两者都会进入向量召回，就测不到「纯关键词命中」这条路。
+        let mut chunks = vec![Chunk::new("retry policy details", 0, 1, 1)];
+        let mut vectors = vec![vec![0.0, 1.0]];
+        for index in 1..=12 {
+            chunks.push(Chunk::new(
+                format!("unrelated filler chunk {index}"),
+                index,
+                index + 1,
+                index + 1,
+            ));
+            vectors.push(vec![1.0, 0.0]);
+        }
+
+        db.upsert_document(
+            Path::new("/tmp/doc.md"),
+            "hash",
+            &serde_json::json!({}),
+            &chunks,
+            &vectors,
+            "test-model",
+        )
+        .unwrap();
+
+        // limit = 5 → candidate_k = 10，12 个 filler 占满向量召回的 10 个名额，
+        // 第 0 个 chunk 只能通过 FTS 关键词召回进入候选池（rank 0，排进前 5）。
+        let hits = db.search_hybrid("retry", &[1.0, 0.0], 5).unwrap();
+
+        let fts_only = hits
+            .iter()
+            .find(|hit| hit.content.contains("retry"))
+            .expect("关键词命中的片段应出现在结果中");
+        assert!(fts_only.distance.is_none(), "纯关键词命中不应伪造向量距离");
+
+        // 被向量召回的片段仍然带有真实距离。
+        assert!(
+            hits.iter().any(|hit| hit.distance.is_some()),
+            "向量召回的片段应带有真实距离"
+        );
     }
 }
