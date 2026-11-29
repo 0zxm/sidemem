@@ -1,0 +1,56 @@
+# Changelog
+
+本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 风格。
+
+## [Unreleased]
+
+### Added
+
+- `sidemem web` 子命令：在同一可执行文件内启动本地 Web 控制台。提供文档列表、混合检索与 RAG 问答，默认只监听 `127.0.0.1:7788`。
+- Web 问答改为 SSE 流式返回，前端逐段渲染形成打字机效果；`sources` 事件先于回答推送。
+- 新增 `build.rs`：构建后自动把 `statics/` 拷贝到 `target/<profile>/statics/`，构建产物目录即可直接分发；内容未变时跳过拷贝。
+- 静态资源改为运行时目录 `statics/`（优先级：`SIDEMEM_STATICS` > 可执行文件同级 > 仓库根目录），支持直接改样式/加页面，刷新即生效，并可承载后续的敏感词汇表等自定义资源。
+- 流式回答自动剥离 `<think>...</think>` 思维链标记，避免推理过程泄漏到用户可见答案。
+- Web 检索结果默认截断为约 220 字并支持「展开全文」；CLI 保持完整原文以服务 agent 消费。
+- Web 控制台增加请求日志：每个请求记录方法、路径、状态、耗时与是否流式（INFO 级别，写 stderr）；此前 `TraceLayer` 的默认级别是 DEBUG，在默认过滤器下看不到任何请求痕迹。
+- 索引过程增加进度反馈：扫描与索引两阶段显示「已完成/总数 + 当前文件」，写入 stderr 且 stdout 保持干净（供 agent 解析）；stderr 非终端时自动降级为每 20 项一行纯文本。
+- 混合检索：`sqlite-vec` 向量召回 + SQLite FTS5 全文召回，按 RRF（Reciprocal Rank Fusion）融合排序。
+- 中文全文检索：引入纯 Rust 分词器 `jieba-rs`，主词典压缩内嵌进二进制（不依赖外部文件），写入与查询两侧统一分词，修复中文关键词在 FTS 一路命中 0 的问题。
+- chunk 级元数据：`start_line`、`end_line`、`chunk_index`、`token_count`、`char_count`、Markdown 标题。
+- 文档级 JSON 元数据：文件名、扩展名、文件大小、来源类型。
+- `ask` 支持 SSE 流式输出，逐 token 实时打印。
+- Embedding 与 LLM 可独立配置 API Key、Base URL 与模型（`EMBEDDING_*` / `LLM_*`），旧 `OPENAI_*` 配置作为回退仍可用。
+- Embedding 请求遇网络错误、429、5xx 时指数退避自动重试（最多 3 次）。
+- 递归索引遵循 `.gitignore` 与 Git 排除规则，避免收录无关目录。
+- 新增使用文档 [docs/USAGE.md](docs/USAGE.md) 与配置文档 [docs/CONFIGURATION.md](docs/CONFIGURATION.md)。
+
+### Fixed
+
+- Web 控制台的「展开全文」按钮此前 100% 失败：前端请求 `full=1`，而后端把该参数声明为 `Option<bool>`，axum 只接受 `true`/`false`，请求在反序列化阶段就被 400 拒绝。现在后端接受 `1/0`、`true/false`、`yes/no`、`on/off`（`?full=` 视为 `true`），非法值返回带字段名的 400。
+- Web 端错误归类不再靠匹配错误文案。此前用 `text.contains("API")` 判断「是否为上游故障」，导致本地缺少 `EMBEDDING_API_KEY` / `LLM_API_KEY` 被误报成 502 且正文被替换为 "internal server error"。现在 `openai` 模块用 `UpstreamError` / `MissingConfig` 两个错误类型标记来源：远端故障 → 502 并回显远端原因，缺少配置 → 503 `not_configured` 并提示需要补哪个 Key，其余本地故障 → 500 且不泄露细节。
+- Web 端检索不再在持有数据库锁时发起 Embedding 网络请求：此前一次慢检索会把 `/api/docs` 等其他请求一起堵在锁上，最长可达 HTTP 超时时间。现在锁只覆盖 `validate_embedding_model` 与 `search_hybrid`，编码查询在锁外完成。
+- `src/preview.rs` 的模块注释称截断「供 CLI 与 Web 两端复用」，与实现不符（CLI 输出完整原文），已更正。
+- MCP `tools/list` 中 `sidemem_prune` 被重复注册两次，导致工具列表出现重名项；已去重。
+- Web 流式输出中 `<think>` 被拆分到多个 token 时可能残留，且按字节切分多字节字符会导致 panic；改为按字符边界的增量状态机过滤。
+- 旧库的 FTS 索引保存的是未分词原文，升级后中文仍然无法命中；新增 `fts_tokenizer` 版本标记，检测到未分词状态时自动从 `chunks` 重建索引，无需重新调用 Embedding API。
+- 首次建库时索引 0 chunk 的空文件会报 `no such table: vec_items`。
+- `config.toml` 中的空白值此前会被采用为有效配置，现与空环境变量一致视为未配置并继续回退。
+- 旧数据库升级后 FTS 索引缺失，启动时从 `chunks` 表自动回填。
+
+### Changed
+
+- 检索管线收敛到 `src/search.rs`：CLI、MCP 与 Web 不再各自维护「校验模型 → 编码查询 → 混合检索」和结果渲染。Web 端因为要把编码请求放在数据库锁外，按共享模块暴露的 `validate_model` / `retrieve` 两步调用，检索语义与另外两个入口完全一致。
+- 流式回答的回调改为返回 `bool`：调用方返回 `false` 即中止。Web 前端断开时，服务端据此立即停止读取上游流，避免继续为无人接收的回答消耗模型 token。
+- `send_with_retry` 区分幂等与有副作用的请求：Embedding 在任意传输错误下重试，Chat 只在连接未建立时重试。此前两者都会在连接中断/读超时后重发，Chat 可能让上游重复生成并重复计费。429 与 5xx 的重试行为不变。
+
+- 向量块大小改为按维度自适应：`chunk_size` 不再是默认的 1024，而是按「单块约 1 MB」反算（4096 维时为 64），4096 维新库文件占用从 16 MB 降至约 1 MB。仅对新建数据库生效，存量库需删库重建。
+- Web 端 API 错误响应统一为 JSON：axum 提取器拒绝时产生的 `text/plain` 响应（如 `Failed to parse the request body as JSON`）会被包装成 JSON 错误，调用方始终能读到 `message`。
+  - 修复该中间件的一个回归：它曾对**所有**非 JSON 响应读取 body，导致 `/api/ask` 的 SSE 流被当作错误处理，且读取流式 body 会阻塞到流结束，问答永远收不到回复。现只转换**错误状态**的响应，成功响应（含 SSE 流）一律原样透传。
+- 前端请求改为先取文本再解析 JSON，失败时报告 HTTP 状态码、content-type 与响应片段，不再暴露无信息量的 JSON 语法错误。
+- 搜索结果改为展示来源行号范围（如 `docs/design.md:L42-L58`）、向量距离与 RRF 融合分数。
+
+### Pending / Todo
+
+- [ ] **Prompt 硬编码**：`ask` 的 system prompt 与 user prompt 模板写死在 `src/openai.rs`，无法按项目或场景定制。
+  - 计划：支持在 `config.toml` 中配置 `system_prompt` 与 `user_prompt_template`，未配置时回退到内置默认值。
+  - 模板需要占位符（如 `{query}`、`{context}`），并在渲染时校验缺失占位符。
