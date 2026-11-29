@@ -5,17 +5,44 @@
 # 默认为二进制同级目录下的 "sidemem.db"；支持绝对路径或相对于二进制所在目录的相对路径。
 # db_path = "sidemem.db"
 
-# OpenAI 兼容 API Key（必填，也可通过环境变量 OPENAI_API_KEY 注入）
-# openai_api_key = "sk-..."
+# ---------------------------------------------------------------------------
+# Embedding 服务配置（用于 add / search / ask 的向量化，可与 LLM 完全分开）
+# ---------------------------------------------------------------------------
+# Embedding API Key（必填，也可通过环境变量 EMBEDDING_API_KEY 注入）
+# embedding_api_key = "sk-embedding-..."
 
-# API 端点 Base URL（可选，默认 https://api.openai.com/v1）
-# 可指向第三方中转或本地 Ollama/vLLM (例如 "http://localhost:11434/v1")
-# openai_base_url = "https://api.openai.com/v1"
+# Embedding 服务 Base URL（可选，默认 https://api.openai.com/v1）
+# 可指向独立的中转服务或本地 Ollama/vLLM，例如 "http://localhost:11434/v1"
+# embedding_base_url = "https://api.openai.com/v1"
 
 # Embedding 模型名称（可选，默认 text-embedding-3-small）
-# openai_embedding_model = "text-embedding-3-small"
+# embedding_model = "text-embedding-3-small"
+
+# Embedding 向量维度（可选，默认不发送该参数，由服务端按模型默认维度返回）
+# 仅部分模型支持（如 OpenAI 的 text-embedding-3 系列支持 Matryoshka 截断）。
+# 设置后请求会带上 "dimensions" 字段；若服务端不支持或忽略该参数会直接报错，不会静默按默认维度落库。
+# 改变维度需要重建数据库：向量维度与已有库不一致时搜索会报错。
+# embedding_dimensions = 2048
+
+# ---------------------------------------------------------------------------
+# LLM（RAG 问答）服务配置（仅 ask 命令使用，可与 Embedding 完全分开）
+# ---------------------------------------------------------------------------
+# LLM API Key（必填，也可通过环境变量 LLM_API_KEY 注入）
+# llm_api_key = "sk-llm-..."
+
+# LLM 服务 Base URL（可选，默认 https://api.openai.com/v1）
+# llm_base_url = "https://api.openai.com/v1"
 
 # RAG 问答对话模型名称（可选，默认 gpt-4o-mini）
+# llm_model = "gpt-4o-mini"
+
+# ---------------------------------------------------------------------------
+# 旧版共享配置（可选，仅为向后兼容保留）
+# 未配置上面的独立项时，Embedding 与 LLM 会共同回退到下面这组配置。
+# ---------------------------------------------------------------------------
+# openai_api_key = "sk-..."
+# openai_base_url = "https://api.openai.com/v1"
+# openai_embedding_model = "text-embedding-3-small"
 # openai_chat_model = "gpt-4o-mini"
 
 # 文本切分与分块配置（基于 tiktoken BPE Tokens 计算，纯离线执行）
@@ -27,4 +54,3 @@
 
 # 重叠步长 Token 数（可选，默认 60）：下一个 chunk 回退重叠量，同样保持完整句子边界
 # overlap_tokens = 60
-
