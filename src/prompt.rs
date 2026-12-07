@@ -51,7 +51,7 @@ pub fn format_reference_docs(hits: &[SearchHit]) -> String {
 /// 构造用户消息：结构化承载参考文档、问题与回答要求。
 pub fn build_user_prompt(query: &str, hits: &[SearchHit]) -> String {
     let reference_docs = format_reference_docs(hits);
-    let msg = format!(
+    format!(
         "【参考文档】\n{reference_docs}\n\n\
 【用户问题】\n{query}\n\n\
 【回答要求】\n\
@@ -60,9 +60,7 @@ pub fn build_user_prompt(query: &str, hits: &[SearchHit]) -> String {
 3. 先给出结论，再用条目化方式列出关键要点或步骤；\n\
 4. 全程使用中文，语言简洁，不臆造未经提及的事实。\n\n\
 【回答】"
-    );
-    println!("{}", msg);
-    msg
+    )
 }
 
 #[cfg(test)]
