@@ -10,3 +10,4 @@ config.toml
 /docs/knowledge_副本
 
 *.DS_Store
+src/bin/tree_max_depth.rs

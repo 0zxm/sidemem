@@ -33,5 +33,6 @@ tower = { version = "0.5", features = ["util"] }
 opt-level = 3
 # strip = true
 # panic = "abort"
-lto = true
-codegen-units = 1
+# lto = true
+lto = "thin"
+codegen-units = 16

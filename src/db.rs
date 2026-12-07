@@ -255,6 +255,19 @@ impl Database {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// 指定路径是否已经建立索引。
+    ///
+    /// Web 端「预览 / 用默认程序打开」用它做准入校验：只放行索引里出现过的
+    /// 绝对路径，避免这些接口退化成任意本地文件读取或任意程序启动。
+    pub fn has_document(&self, path: &Path) -> Result<bool> {
+        let exists: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM documents WHERE path = ?1)",
+            [path.to_string_lossy().as_ref()],
+            |row| row.get(0),
+        )?;
+        Ok(exists)
+    }
+
     /// 纯向量检索（向后兼容）
     #[allow(dead_code)]
     pub fn search(&self, query_vector: &[f32], limit: usize) -> Result<Vec<SearchHit>> {

@@ -4,651 +4,1957 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>sidemem · 本地知识库</title>
-  <link rel="icon" href="data:," />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%2318181b'/><path d='M10 11.5c0-1.4 1.1-2.5 2.5-2.5h7c1.4 0 2.5 1.1 2.5 2.5S20.9 14 19.5 14h-7c-1.4 0-2.5 1.1-2.5 2.5S11.1 19 12.5 19h7c1.4 0 2.5 1.1 2.5 2.5S20.9 24 19.5 24h-7' stroke='white' stroke-width='2.6' stroke-linecap='round' fill='none'/></svg>" />
+  <script>
+    (function () {
+      var saved = null;
+      try { saved = localStorage.getItem('sidemem-theme'); } catch (e) {}
+      var dark = saved === 'dark' ||
+        (!saved && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    })();
+  </script>
   <style>
-    /* ─────────────────────────────────────────────
-       设计方向：温暖墨色的技术刊物 / 档案馆
-       衬线正文 + 等宽元数据 · 琥珀强调 · 发丝线 · 锐角
-       刻意避开通用深蓝 + 圆角卡片 + 系统字体的默认审美
-       ───────────────────────────────────────────── */
+    /* ───────────────────────────────────────────────────────────
+       Design System: Modern Local-First Workspace
+       - 双栏工作台布局 + 独立滚动容器
+       - Zinc / Obsidian 精细灰阶 + 1px 极细描边 + 柔光层级
+       - 零外部依赖，离线秒开
+       ─────────────────────────────────────────────────────────── */
 
     :root {
-      /* 底色仍偏深以保持专注，但整体提亮、拉开对比度 */
-      --bg:            #17140f;
-      --bg-elev:       #201c15;
-      --bg-inset:      #272218;
-      --rule:          #3d3629;
-      --rule-soft:     #2f2a20;
-      --ink:           #fbf6ea;
-      --ink-dim:       #d6cdb9;
-      --ink-faint:     #9a917c;
-      --accent:        #ffc14d;
-      --accent-soft:   rgba(255, 193, 77, 0.16);
-      --accent-line:   rgba(255, 193, 77, 0.48);
-      --danger:        #ff7d68;
+      --bg-canvas:       #ffffff;
+      --bg-sidebar:      #f6f6f8;
+      --bg-surface:      #ffffff;
+      --bg-subtle:       #f2f2f5;
+      --bg-hover:        #eaeaef;
+      --bg-active:       #e4e4ec;
 
-      /* 有性格的本地衬线，按平台降级，离线可用 */
-      --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Charter,
-               "Source Serif 4", Georgia, "Songti SC", serif;
-      --mono:  "SF Mono", SFMono-Regular, "JetBrains Mono", Menlo,
-               Consolas, "Liberation Mono", monospace;
+      --text-primary:    #111114;
+      --text-secondary:  #52525b;
+      --text-tertiary:   #8e8e98;
+
+      --border:          rgba(0, 0, 0, 0.08);
+      --border-strong:   rgba(0, 0, 0, 0.14);
+
+      --accent:          #2563eb;
+      --accent-hover:    #1d4ed8;
+      --accent-soft:     rgba(37, 99, 235, 0.09);
+      --accent-ring:     rgba(37, 99, 235, 0.22);
+
+      --success:         #10b981;
+      --danger:          #ef4444;
+      --danger-soft:     rgba(239, 68, 68, 0.1);
+
+      --shadow-xs:       0 1px 2px rgba(0, 0, 0, 0.04);
+      --shadow-sm:       0 2px 8px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.03);
+      --shadow-md:       0 10px 30px rgba(0, 0, 0, 0.07), 0 2px 6px rgba(0, 0, 0, 0.03);
+      --shadow-lg:       0 24px 60px rgba(0, 0, 0, 0.14);
+      --ambient-glow:    radial-gradient(680px circle at 50% -10%, rgba(37, 99, 235, 0.065), transparent 65%);
+
+      --radius-xl:       18px;
+      --radius-lg:       14px;
+      --radius-md:       10px;
+      --radius-sm:       7px;
+      --sidebar-w:       288px;
+
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter",
+                   "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+
+      --ease: cubic-bezier(0.16, 1, 0.3, 1);
+      color-scheme: light;
     }
 
-    * { box-sizing: border-box; }
+    [data-theme="dark"] {
+      --bg-canvas:       #101012;
+      --bg-sidebar:      #0b0b0d;
+      --bg-surface:      #17171a;
+      --bg-subtle:       #1d1d21;
+      --bg-hover:        #242429;
+      --bg-active:       #2c2c33;
 
-    html { -webkit-text-size-adjust: 100%; }
+      --text-primary:    #f4f4f6;
+      --text-secondary:  #a1a1aa;
+      --text-tertiary:   #71717a;
 
-    body {
+      --border:          rgba(255, 255, 255, 0.08);
+      --border-strong:   rgba(255, 255, 255, 0.15);
+
+      --accent:          #3b82f6;
+      --accent-hover:    #60a5fa;
+      --accent-soft:     rgba(59, 130, 246, 0.15);
+      --accent-ring:     rgba(59, 130, 246, 0.28);
+
+      --success:         #34d399;
+      --danger:          #f87171;
+      --danger-soft:     rgba(248, 113, 113, 0.14);
+
+      --shadow-xs:       0 1px 2px rgba(0, 0, 0, 0.35);
+      --shadow-sm:       0 4px 16px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+      --shadow-md:       0 14px 36px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+      --shadow-lg:       0 24px 64px rgba(0, 0, 0, 0.65);
+      --ambient-glow:    radial-gradient(700px circle at 50% -15%, rgba(59, 130, 246, 0.11), transparent 65%);
+
+      color-scheme: dark;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html, body {
       margin: 0;
-      min-height: 100vh;
-      background:
-        radial-gradient(1200px 680px at 82% -12%, rgba(255,193,77,.16), transparent 62%),
-        radial-gradient(900px 560px at -8% 108%, rgba(255,193,77,.10), transparent 60%),
-        var(--bg);
-      color: var(--ink);
-      font-family: var(--serif);
+      padding: 0;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
       font-size: 15px;
-      line-height: 1.72;
+      line-height: 1.5;
       -webkit-font-smoothing: antialiased;
-      text-rendering: optimizeLegibility;
+      -moz-osx-font-smoothing: grayscale;
     }
 
-    ::selection { background: var(--accent-soft); color: var(--ink); }
+    ::selection { background: var(--accent-soft); color: var(--accent); }
 
-    /* 极淡颗粒，制造纸张质感 */
-    .grain {
-      position: fixed;
-      inset: 0;
-      z-index: 0;
-      pointer-events: none;
-      opacity: .026;
-      mix-blend-mode: overlay;
-      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    button, input {
+      font: inherit;
+      color: inherit;
     }
 
-    .shell {
-      position: relative;
-      z-index: 1;
-      max-width: 1180px;
-      margin: 0 auto;
-      padding: 0 32px 96px;
+    button { cursor: pointer; }
+
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
     }
 
-    /* ───────── 报头 ───────── */
+    /* 滚动条美化 */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb {
+      background: var(--border-strong);
+      border-radius: 999px;
+    }
+    ::-webkit-scrollbar-thumb:hover { background: var(--text-tertiary); }
 
-    .masthead {
+    /* 键盘按键样式 */
+    kbd {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 20px;
+      height: 20px;
+      padding: 0 5px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 500;
+      line-height: 1;
+      color: var(--text-tertiary);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-bottom-width: 2px;
+      border-radius: 5px;
+      white-space: nowrap;
+    }
+
+    /* ───────── 整体 App 骨架 ───────── */
+
+    .app {
       display: flex;
-      align-items: baseline;
+      height: 100vh;
+      width: 100vw;
+      overflow: hidden;
+    }
+
+    /* ───────── 左侧边栏 ───────── */
+
+    .sidebar {
+      width: var(--sidebar-w);
+      flex: none;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-sidebar);
+      border-right: 1px solid var(--border);
+      transition: transform 0.28s var(--ease), margin-left 0.28s var(--ease);
+      z-index: 30;
+    }
+
+    .sidebar.collapsed {
+      margin-left: calc(var(--sidebar-w) * -1);
+    }
+
+    .sidebar-header {
+      display: flex;
+      align-items: center;
       justify-content: space-between;
-      gap: 24px;
-      padding: 34px 0 18px;
-      border-bottom: 1px solid var(--rule);
-      animation: rise .7s cubic-bezier(.21,.86,.36,1) both;
+      padding: 14px 14px 10px;
+      gap: 8px;
     }
 
     .brand {
       display: flex;
-      align-items: baseline;
-      gap: 14px;
+      align-items: center;
+      gap: 10px;
       min-width: 0;
     }
 
-    .mark {
-      color: var(--accent);
-      font-size: 13px;
-      transform: translateY(-2px);
-    }
-
-    .brand h1 {
-      margin: 0;
-      font-size: 30px;
-      font-weight: 400;
-      letter-spacing: -.02em;
-      font-family: var(--serif);
-    }
-
-    .tag {
-      font-family: var(--mono);
-      font-size: 10.5px;
-      letter-spacing: .2em;
-      text-transform: uppercase;
-      color: var(--ink-faint);
-      white-space: nowrap;
-      padding-top: 4px;
-    }
-
-    .mast-stat {
-      font-family: var(--mono);
-      font-size: 11px;
-      letter-spacing: .13em;
-      color: var(--ink-faint);
-      white-space: nowrap;
-    }
-
-    .mast-stat b {
-      color: var(--accent);
-      font-weight: 400;
-    }
-
-    /* ───────── 双栏骨架 ───────── */
-
-    .layout {
-      display: grid;
-      grid-template-columns: 264px minmax(0, 1fr);
-      gap: 60px;
-      padding-top: 34px;
-      align-items: start;
-    }
-
-    .rail {
-      position: sticky;
-      top: 28px;
-      display: flex;
-      flex-direction: column;
-      gap: 34px;
-    }
-
-    .main {
-      display: flex;
-      flex-direction: column;
-      gap: 46px;
-      min-width: 0;
-    }
-
-    /* ───────── 区块标题 ───────── */
-
-    .label {
+    .brand-mark {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: var(--text-primary);
+      color: var(--bg-canvas);
       display: flex;
       align-items: center;
-      gap: 14px;
-      margin: 0 0 16px;
-      font-family: var(--mono);
+      justify-content: center;
+      flex: none;
+      box-shadow: var(--shadow-xs);
+    }
+
+    .brand-text {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .brand-name {
+      font-size: 14.5px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+    }
+
+    .brand-sub {
+      font-size: 11.5px;
+      color: var(--text-tertiary);
+      line-height: 1.2;
+      margin-top: 1px;
+    }
+
+    .icon-btn {
+      width: 30px;
+      height: 30px;
+      border: 1px solid transparent;
+      border-radius: var(--radius-sm);
+      background: transparent;
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .icon-btn:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+
+    .icon-btn svg { width: 16px; height: 16px; }
+
+    /* 侧边栏主导航 */
+    .sidebar-nav {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 6px 10px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .nav-btn {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      width: 100%;
+      padding: 8px 10px;
+      border: 0;
+      border-radius: var(--radius-sm);
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 13.5px;
+      font-weight: 500;
+      text-align: left;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    .nav-btn svg { width: 16px; height: 16px; flex: none; opacity: 0.78; }
+
+    .nav-btn:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+
+    .nav-btn.active {
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      box-shadow: var(--shadow-xs);
+    }
+
+    .nav-btn.active svg { color: var(--accent); opacity: 1; }
+
+    .nav-btn kbd {
+      margin-left: auto;
       font-size: 10.5px;
-      font-weight: 400;
-      letter-spacing: .22em;
-      text-transform: uppercase;
-      color: var(--ink-faint);
+      height: 18px;
     }
 
-    .label::after {
-      content: "";
+    /* 侧边栏数据概览条 */
+    .stats-bar {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      padding: 12px 12px 4px;
+    }
+
+    .stat-chip {
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+    }
+
+    .stat-chip .label {
+      font-size: 11.5px;
+      color: var(--text-tertiary);
+    }
+
+    .stat-chip .val {
+      font-size: 14px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.02em;
+    }
+
+    /* 侧边栏标签切换（文档库 / 会话历史） */
+    .sidebar-tabs {
+      display: flex;
+      gap: 4px;
+      padding: 10px 12px 8px;
+    }
+
+    .sidebar-tab {
       flex: 1;
-      height: 1px;
-      background: linear-gradient(90deg, var(--rule), transparent);
+      padding: 5px 8px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--text-tertiary);
+      font-size: 12px;
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      transition: background 0.15s ease, color 0.15s ease;
     }
 
-    .block { animation: rise .65s cubic-bezier(.21,.86,.36,1) both; }
-    .block.d1 { animation-delay: .06s; }
-    .block.d2 { animation-delay: .13s; }
-    .block.d3 { animation-delay: .21s; }
+    .sidebar-tab:hover { color: var(--text-primary); background: var(--bg-hover); }
 
-    /* ───────── 输入区 ───────── */
+    .sidebar-tab.active {
+      background: var(--bg-subtle);
+      color: var(--text-primary);
+    }
 
-    .field { display: flex; gap: 10px; }
+    .sidebar-tab .badge {
+      font-size: 10.5px;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: var(--bg-hover);
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+    }
 
-    .field input {
+    /* 文档库工具栏 */
+    .doc-controls {
+      padding: 0 12px 8px;
+      display: flex;
+      gap: 6px;
+    }
+
+    .doc-search-wrap {
+      position: relative;
       flex: 1;
       min-width: 0;
-      font-family: var(--serif);
-      font-size: 14.5px;
-      color: var(--ink);
-      background: var(--bg-elev);
-      border: 1px solid var(--rule);
-      border-radius: 2px;
-      padding: 11px 13px;
-      transition: border-color .18s ease, background .18s ease, box-shadow .18s ease;
     }
 
-    .field input::placeholder { color: var(--ink-faint); }
-
-    .field input:focus {
-      outline: none;
-      border-color: var(--accent-line);
-      background: var(--bg-inset);
-      box-shadow: 0 0 0 3px rgba(216,166,87,.08);
-    }
-
-    .field button {
-      font-family: var(--mono);
-      font-size: 11px;
-      letter-spacing: .16em;
-      text-transform: uppercase;
-      color: #171308;
-      background: var(--accent);
-      border: 1px solid var(--accent);
-      border-radius: 2px;
-      padding: 0 18px;
-      cursor: pointer;
-      white-space: nowrap;
-      transition: filter .16s ease, transform .12s ease;
-    }
-
-    .field button:hover:not(:disabled) { filter: brightness(1.12); }
-    .field button:active:not(:disabled) { transform: translateY(1px); }
-    .field button:disabled { opacity: .42; cursor: not-allowed; }
-
-    /* ───────── 状态 ───────── */
-
-    .status {
-      font-family: var(--mono);
-      font-size: 11px;
-      letter-spacing: .1em;
-      color: var(--ink-faint);
-      margin-top: 12px;
-    }
-
-    .status:not(:empty)::before {
-      content: "";
-      display: inline-block;
-      width: 5px;
-      height: 5px;
-      margin-right: 9px;
-      border-radius: 50%;
-      background: var(--accent);
-      vertical-align: middle;
-      animation: pulse 1.5s ease-in-out infinite;
-    }
-
-    .status.error { color: var(--danger); }
-    .status.error::before { background: var(--danger); animation: none; }
-
-    .empty {
-      font-family: var(--mono);
-      font-size: 11.5px;
-      letter-spacing: .06em;
-      color: var(--ink-faint);
-      display: block;
-      padding: 14px 0;
-    }
-
-    /* ───────── 索引（左栏） ───────── */
-
-    .docs {
-      max-height: calc(100vh - 250px);
-      overflow-y: auto;
-      margin-right: -8px;
-      padding-right: 8px;
-    }
-
-    .doc {
-      position: relative;
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      gap: 10px;
-      align-items: baseline;
-      padding: 7px 0 7px 12px;
-      border-bottom: 1px solid var(--rule-soft);
-      transition: background .16s ease;
-    }
-
-    .doc::before {
-      content: "";
+    .doc-search-wrap svg {
       position: absolute;
-      left: 0;
-      top: 7px;
-      bottom: 7px;
-      width: 1px;
-      background: transparent;
-      transition: background .16s ease;
+      left: 9px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 13px;
+      height: 13px;
+      color: var(--text-tertiary);
+      pointer-events: none;
     }
 
-    .doc:hover { background: rgba(216,166,87,.035); }
-    .doc:hover::before { background: var(--accent); }
-
-    .doc .p {
+    .doc-search-wrap input {
+      width: 100%;
+      height: 30px;
+      padding: 0 10px 0 28px;
       font-size: 12.5px;
-      color: var(--ink-dim);
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      color: var(--text-primary);
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .doc-search-wrap input::placeholder { color: var(--text-tertiary); }
+    .doc-search-wrap input:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-ring);
+    }
+
+    .sort-toggle {
+      height: 30px;
+      padding: 0 8px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-size: 11.5px;
+      white-space: nowrap;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    .sort-toggle:hover { background: var(--bg-hover); color: var(--text-primary); }
+
+    /* 侧边栏可滚动列表区域 */
+    .sidebar-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 4px 10px 12px;
+    }
+
+    .sidebar-pane { display: none; }
+    .sidebar-pane.active { display: block; }
+
+    /* 文档项 */
+    .doc-item {
+      position: relative;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      transition: background 0.14s ease;
+      margin-bottom: 2px;
+    }
+
+    .doc-item:hover { background: var(--bg-hover); }
+
+    .doc-item-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .doc-icon {
+      width: 14px;
+      height: 14px;
+      flex: none;
+      color: var(--text-tertiary);
+    }
+
+    .doc-title {
+      flex: 1;
+      min-width: 0;
+      font-size: 13px;
+      font-weight: 500;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-      direction: rtl;
-      text-align: left;
     }
 
-    .doc .c {
-      font-family: var(--mono);
-      font-size: 10px;
-      letter-spacing: .1em;
-      color: var(--ink-faint);
+    .doc-chunks {
+      font-size: 11px;
+      color: var(--text-tertiary);
+      font-variant-numeric: tabular-nums;
+      flex: none;
+    }
+
+    .doc-path {
+      margin-top: 2px;
+      padding-left: 22px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--text-tertiary);
+      overflow: hidden;
+      text-overflow: ellipsis;
       white-space: nowrap;
     }
 
-    /* ───────── 检索结果 ───────── */
-
-    .hits {
-      counter-reset: hit;
-      margin-top: 4px;
+    .doc-hover-actions {
+      display: none;
+      align-items: center;
+      gap: 4px;
+      margin-top: 6px;
+      padding-left: 22px;
     }
 
-    /* 每个片段是一张独立卡片：有底色、有边框，chunk 之间边界清晰 */
-    .hit {
-      counter-increment: hit;
-      position: relative;
-      margin: 12px 0;
-      padding: 16px 18px 16px 46px;
-      background: var(--bg-elev);
-      border: 1px solid var(--rule);
-      border-left: 2px solid var(--accent-line);
-      border-radius: 2px;
-      transition: border-color .18s ease, background .18s ease;
+    .doc-item:hover .doc-hover-actions { display: flex; }
+
+    .mini-pill {
+      padding: 2px 8px;
+      font-size: 11px;
+      color: var(--text-secondary);
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
     }
 
-    .hit:hover {
-      border-left-color: var(--accent);
-      background: #242019;
-    }
-
-    /* 序号固定在卡片左侧留白处 */
-    .hit::before {
-      content: counter(hit, decimal-leading-zero);
-      position: absolute;
-      left: 14px;
-      top: 17px;
-      font-family: var(--mono);
-      font-size: 10px;
-      letter-spacing: .1em;
+    .mini-pill:hover {
       color: var(--accent);
-      opacity: .85;
+      border-color: var(--accent);
+      background: var(--accent-soft);
     }
 
-    /* 来源行：细分隔线与正文明确分开 */
-    .hit .src {
-      display: block;
-      font-family: var(--mono);
-      font-size: 10.5px;
-      letter-spacing: .06em;
-      color: var(--accent);
-      margin: -4px 0 12px;
-      padding-bottom: 10px;
-      border-bottom: 1px dashed var(--rule);
-      word-break: break-all;
-    }
-
-    .hit .more {
-      margin-top: 8px;
-      font-family: var(--mono);
-      font-size: 10px;
-      letter-spacing: .14em;
-      text-transform: uppercase;
-      color: var(--accent);
+    /* 历史记录项 */
+    .hist-item {
+      width: 100%;
+      padding: 9px 10px;
+      margin-bottom: 2px;
+      border: 0;
+      border-radius: var(--radius-sm);
       background: transparent;
-      border: 1px solid var(--accent-line);
-      border-radius: 2px;
-      padding: 4px 10px;
-      cursor: pointer;
-      transition: background .16s ease;
+      text-align: left;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      transition: background 0.14s ease;
     }
 
-    .hit .more:hover:not(:disabled) { background: var(--accent-soft); }
-    .hit .more:disabled { opacity: .5; cursor: not-allowed; }
+    .hist-item:hover { background: var(--bg-hover); }
+    .hist-item.active { background: var(--bg-active); }
 
-    .hit pre {
+    .hist-q {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-primary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .hist-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--text-tertiary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .sidebar-empty {
+      padding: 24px 12px;
+      text-align: center;
+      font-size: 12.5px;
+      color: var(--text-tertiary);
+      line-height: 1.6;
+    }
+
+    .sidebar-empty code {
+      display: inline-block;
+      margin-top: 6px;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: var(--bg-subtle);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    /* 侧边栏底部状态栏 */
+    .sidebar-footer {
+      padding: 10px 12px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      min-width: 0;
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--text-tertiary);
+      flex: none;
+    }
+
+    .status-pill.ok .status-dot {
+      background: var(--success);
+      box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);
+    }
+
+    .status-pill.bad .status-dot {
+      background: var(--danger);
+      box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.18);
+    }
+
+    .ver-tag {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-tertiary);
+    }
+
+    .footer-actions {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+    }
+
+    /* ───────── 右侧主舞台 ───────── */
+
+    .main {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-canvas);
+      background-image: var(--ambient-glow);
+      position: relative;
+    }
+
+    .topbar {
+      height: 52px;
+      flex: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 20px;
+      border-bottom: 1px solid var(--border);
+      background: color-mix(in srgb, var(--bg-canvas) 82%, transparent);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      z-index: 10;
+    }
+
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .mode-pills {
+      display: inline-flex;
+      padding: 3px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      gap: 2px;
+    }
+
+    .mode-pill {
+      padding: 4px 12px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 13px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .mode-pill svg { width: 14px; height: 14px; }
+
+    .mode-pill.active {
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      box-shadow: var(--shadow-xs);
+    }
+
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .ghost-btn {
+      height: 30px;
+      padding: 0 10px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .ghost-btn:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+      border-color: var(--border-strong);
+    }
+
+    .ghost-btn svg { width: 14px; height: 14px; }
+
+    /* 主内容滚动区 */
+    .stage {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 32px 24px 72px;
+    }
+
+    .view {
+      display: none;
+      max-width: 780px;
+      margin: 0 auto;
+    }
+
+    .view.active {
+      display: block;
+      animation: fadeUp 0.24s var(--ease);
+    }
+
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(6px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+
+    /* ───────── 提问视图（Ask） ───────── */
+
+    .ask-hero {
+      text-align: center;
+      padding: 44px 0 28px;
+      transition: padding 0.25s var(--ease);
+    }
+
+    .ask-hero.compact {
+      display: none;
+    }
+
+    .hero-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 11px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 550;
+      margin-bottom: 16px;
+    }
+
+    .ask-hero h1 {
       margin: 0;
-      font-family: var(--serif);
+      font-size: clamp(26px, 4vw, 36px);
+      font-weight: 680;
+      letter-spacing: -0.03em;
+      line-height: 1.18;
+    }
+
+    .ask-hero p {
+      margin: 10px auto 0;
+      max-width: 440px;
+      font-size: 14.5px;
+      color: var(--text-secondary);
+      line-height: 1.6;
+    }
+
+    /* 统一命令输入框 */
+    .command-box {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 8px 8px 16px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-xl);
+      box-shadow: var(--shadow-md);
+      transition: border-color 0.18s ease, box-shadow 0.18s ease;
+    }
+
+    .command-box:focus-within {
+      border-color: var(--accent);
+      box-shadow: var(--shadow-md), 0 0 0 3px var(--accent-ring);
+    }
+
+    .command-box .prefix-icon {
+      width: 18px;
+      height: 18px;
+      color: var(--text-tertiary);
+      flex: none;
+    }
+
+    .command-box:focus-within .prefix-icon { color: var(--accent); }
+
+    .command-box input {
+      flex: 1;
+      min-width: 0;
+      height: 38px;
+      border: 0;
+      background: transparent;
+      font-size: 15.5px;
+      color: var(--text-primary);
+      outline: none;
+    }
+
+    .command-box input::placeholder { color: var(--text-tertiary); }
+
+    .btn-submit {
+      height: 38px;
+      padding: 0 16px;
+      border: 0;
+      border-radius: 11px;
+      background: var(--accent);
+      color: #ffffff;
       font-size: 13.5px;
-      line-height: 1.68;
-      color: var(--ink-dim);
+      font-weight: 550;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex: none;
+      transition: background 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
+    }
+
+    .btn-submit:hover:not(:disabled) { background: var(--accent-hover); }
+    .btn-submit:active:not(:disabled) { transform: scale(0.97); }
+    .btn-submit:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-submit svg { width: 15px; height: 15px; }
+
+    /* 建议提问卡片 */
+    .suggestions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px;
+      margin-top: 18px;
+    }
+
+    .suggestions:empty { display: none; }
+
+    .suggestion-chip {
+      padding: 7px 13px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-size: 13px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      box-shadow: var(--shadow-xs);
+      transition: border-color 0.15s ease, color 0.15s ease, transform 0.15s ease, background 0.15s ease;
+    }
+
+    .suggestion-chip:hover {
+      border-color: var(--accent);
+      color: var(--text-primary);
+      background: var(--accent-soft);
+      transform: translateY(-1px);
+    }
+
+    .suggestion-chip svg { width: 13px; height: 13px; color: var(--accent); }
+
+    /* 回答结果区 */
+    .ask-thread {
+      margin-top: 28px;
+    }
+
+    .ask-thread:empty { display: none; }
+
+    .asked-question {
+      font-size: 22px;
+      font-weight: 650;
+      letter-spacing: -0.025em;
+      line-height: 1.35;
+      margin: 0 0 18px;
+      color: var(--text-primary);
+    }
+
+    /* 来源卡片条 */
+    .sources-wrap {
+      margin-bottom: 22px;
+    }
+
+    .sources-wrap:empty { display: none; }
+
+    .section-micro-label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-tertiary);
+      margin-bottom: 10px;
+    }
+
+    .section-micro-label svg { width: 13px; height: 13px; }
+
+    .sources-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .source-card {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      max-width: 260px;
+      padding: 6px 11px 6px 7px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow-xs);
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+
+    .source-card:hover {
+      border-color: var(--border-strong);
+      background: var(--bg-subtle);
+    }
+
+    .source-num {
+      width: 20px;
+      height: 20px;
+      border-radius: 6px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 11px;
+      font-weight: 650;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: none;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .source-name {
+      font-weight: 500;
+      color: var(--text-primary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .source-lines {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-tertiary);
+      flex: none;
+    }
+
+    /* 回答正文卡片 */
+    .answer-card {
+      padding: 24px 26px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-sm);
+    }
+
+    .answer-card:empty { display: none; }
+
+    .answer-body {
+      font-size: 15.5px;
+      line-height: 1.72;
+      color: var(--text-primary);
+      word-break: break-word;
+    }
+
+    .answer-body > :first-child { margin-top: 0; }
+    .answer-body > :last-child { margin-bottom: 0; }
+
+    .answer-body .md-p { margin: 0 0 1em; }
+
+    .answer-body .md-h {
+      margin: 1.5em 0 0.55em;
+      font-weight: 650;
+      line-height: 1.3;
+      letter-spacing: -0.02em;
+    }
+
+    .answer-body .md-h1 { font-size: 22px; }
+    .answer-body .md-h2 { font-size: 19px; }
+    .answer-body .md-h3 { font-size: 16.5px; }
+    .answer-body .md-h4,
+    .answer-body .md-h5,
+    .answer-body .md-h6 { font-size: 15px; color: var(--text-secondary); }
+
+    .answer-body .md-list {
+      margin: 0 0 1em;
+      padding-left: 1.4em;
+    }
+
+    .answer-body .md-list li { margin: 0.35em 0; }
+    .answer-body .md-list li::marker { color: var(--text-tertiary); }
+
+    .answer-body .md-code {
+      margin: 1.2em 0;
+      padding: 14px 16px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 13px;
+      line-height: 1.6;
+      tab-size: 2;
+    }
+
+    .answer-body .md-inline {
+      font-family: var(--font-mono);
+      font-size: 0.86em;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+    }
+
+    .answer-body .md-q {
+      margin: 1.2em 0;
+      padding: 2px 0 2px 14px;
+      border-left: 3px solid var(--accent);
+      color: var(--text-secondary);
+    }
+
+    .answer-body .md-hr {
+      border: 0;
+      border-top: 1px solid var(--border);
+      margin: 1.6em 0;
+    }
+
+    .answer-body a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+
+    .answer-body a:hover { text-decoration: underline; text-underline-offset: 3px; }
+    .answer-body strong { font-weight: 650; }
+
+    /* Markdown 表格：回答、检索命中、文件预览共用 */
+    .answer-body .md-table-wrap,
+    .hit-body .md-table-wrap {
+      margin: 0 0 1em;
+      overflow-x: auto;
+    }
+
+    .answer-body .md-table,
+    .hit-body .md-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+      line-height: 1.55;
+    }
+
+    .answer-body .md-table th,
+    .answer-body .md-table td,
+    .hit-body .md-table th,
+    .hit-body .md-table td {
+      padding: 7px 10px;
+      border: 1px solid var(--border);
+      text-align: left;
+      vertical-align: top;
+    }
+
+    .answer-body .md-table th,
+    .hit-body .md-table th {
+      background: var(--bg-subtle);
+      font-weight: 650;
+      color: var(--text-primary);
+    }
+
+    .hit-body .md-table { font-size: 13px; }
+
+    /* 流式输出光标 */
+    .answer-body.streaming > :last-child:is(p, h1, h2, h3, h4, h5, h6, li, blockquote)::after {
+      content: "";
+      display: inline-block;
+      width: 2.5px;
+      height: 1em;
+      margin-left: 4px;
+      vertical-align: -0.14em;
+      border-radius: 2px;
+      background: var(--accent);
+      animation: blink 0.95s steps(2, start) infinite;
+    }
+
+    .loading-state {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 14px;
+      color: var(--text-secondary);
+    }
+
+    .spinner {
+      width: 15px;
+      height: 15px;
+      border: 2px solid var(--border-strong);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.75s linear infinite;
+    }
+
+    .error-banner {
+      padding: 12px 14px;
+      border-radius: var(--radius-md);
+      background: var(--danger-soft);
+      color: var(--danger);
+      font-size: 13.5px;
+      line-height: 1.55;
+    }
+
+    .answer-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+    }
+
+    .answer-footer:empty { display: none; }
+
+    .answer-footer-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* ───────── 检索视图（Search） ───────── */
+
+    .search-header {
+      margin-bottom: 18px;
+    }
+
+    .search-header h2 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+    }
+
+    .search-header p {
+      margin: 4px 0 0;
+      font-size: 13.5px;
+      color: var(--text-secondary);
+    }
+
+    .search-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 14px;
+      flex-wrap: wrap;
+    }
+
+    .segmented {
+      display: inline-flex;
+      padding: 3px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      gap: 2px;
+    }
+
+    .segmented button {
+      padding: 4px 11px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 500;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+
+    .segmented button[aria-pressed="true"] {
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      box-shadow: var(--shadow-xs);
+    }
+
+    .search-meta {
+      font-size: 12.5px;
+      color: var(--text-tertiary);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .search-meta.error { color: var(--danger); }
+
+    .hits-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      margin-top: 18px;
+    }
+
+    .hit-card {
+      padding: 18px 20px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-xs);
+      transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+    }
+
+    .hit-card:hover {
+      border-color: var(--border-strong);
+      box-shadow: var(--shadow-sm);
+    }
+
+    .hit-card.selected {
+      border-color: var(--accent);
+      box-shadow: var(--shadow-sm), 0 0 0 3px var(--accent-ring);
+    }
+
+    .hit-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+      min-width: 0;
+    }
+
+    .hit-rank {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+      font-size: 11.5px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: none;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .hit-card.selected .hit-rank {
+      background: var(--accent);
+      color: #ffffff;
+    }
+
+    .hit-file {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text-primary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+    }
+
+    .hit-lines {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+      flex: none;
+    }
+
+    .hit-score-wrap {
+      margin-left: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      flex: none;
+    }
+
+    .score-bar {
+      width: 44px;
+      height: 4px;
+      border-radius: 999px;
+      background: var(--bg-subtle);
+      overflow: hidden;
+    }
+
+    .score-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--accent);
+    }
+
+    .hit-score {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-tertiary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .hit-body {
+      margin: 0;
+      font-size: 14px;
+      line-height: 1.65;
+      color: var(--text-secondary);
+      word-break: break-word;
+    }
+
+    /* .txt 片段保留原始换行；Markdown 片段由 renderMarkdown 生成块级结构 */
+    .hit-body.plain { white-space: pre-wrap; }
+
+    .hit-body .md-p { margin: 0 0 0.85em; }
+    .hit-body .md-h {
+      margin: 1.15em 0 0.45em;
+      font-weight: 650;
+      line-height: 1.35;
+      letter-spacing: -0.01em;
+      color: var(--text-primary);
+    }
+    .hit-body .md-h1 { font-size: 18px; }
+    .hit-body .md-h2 { font-size: 16.5px; }
+    .hit-body .md-h3 { font-size: 15.5px; }
+    .hit-body .md-h4,
+    .hit-body .md-h5,
+    .hit-body .md-h6 { font-size: 14px; color: var(--text-tertiary); }
+
+    .hit-body .md-list { margin: 0 0 0.85em; padding-left: 1.35em; }
+    .hit-body .md-list li { margin: 0.25em 0; }
+    .hit-body .md-list li::marker { color: var(--text-tertiary); }
+
+    .hit-body .md-code {
+      margin: 0.9em 0;
+      padding: 10px 12px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      line-height: 1.55;
+      tab-size: 2;
+    }
+    .hit-body .md-inline {
+      font-family: var(--font-mono);
+      font-size: 0.88em;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+    }
+    .hit-body .md-q {
+      margin: 0.9em 0;
+      padding: 2px 0 2px 12px;
+      border-left: 3px solid var(--accent);
+      color: var(--text-secondary);
+    }
+    .hit-body .md-hr {
+      border: 0;
+      border-top: 1px solid var(--border);
+      margin: 1.2em 0;
+    }
+
+    .hit-body a { color: var(--accent); text-decoration: none; }
+    .hit-body a:hover { text-decoration: underline; text-underline-offset: 3px; }
+    .hit-body strong { font-weight: 650; }
+    .hit-body > :first-child { margin-top: 0; }
+    .hit-body > :last-child { margin-bottom: 0; }
+
+    .hit-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    .hit-more {
+      padding: 5px 12px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border: 1px solid transparent;
+      border-radius: 999px;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .hit-more:hover:not(:disabled) {
+      border-color: var(--accent);
+    }
+
+    .hit-more:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .empty-state {
+      padding: 48px 20px;
+      text-align: center;
+      color: var(--text-tertiary);
+      font-size: 14px;
+      background: var(--bg-surface);
+      border: 1px dashed var(--border-strong);
+      border-radius: var(--radius-lg);
+    }
+
+    /* ───────── 帮助 & CLI 弹窗 ───────── */
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.45);
+      backdrop-filter: blur(4px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 60;
+    }
+
+    .modal-backdrop.open { display: flex; }
+
+    .modal {
+      width: 100%;
+      max-width: 520px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-xl);
+      box-shadow: var(--shadow-lg);
+      overflow: hidden;
+      animation: fadeUp 0.2s var(--ease);
+    }
+
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .modal-head h3 {
+      margin: 0;
+      font-size: 15.5px;
+      font-weight: 650;
+    }
+
+    .modal-body {
+      padding: 18px 20px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    /* 本地文件预览弹窗 */
+    .file-modal {
+      max-width: 820px;
+      max-height: min(82vh, 920px);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .file-modal .modal-head { flex: none; }
+
+    .file-modal-title {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .file-modal-title h3 {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .file-modal-path {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-tertiary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .file-modal-body {
+      flex: 1;
+      min-height: 80px;
+      overflow-y: auto;
+      padding: 18px 22px 22px;
+      background: var(--bg-surface);
+    }
+
+    .file-modal-body pre.plain-text {
+      margin: 0;
+      font-family: var(--font-mono);
+      font-size: 13px;
+      line-height: 1.6;
       white-space: pre-wrap;
       word-break: break-word;
     }
 
-    /* ───────── 参考来源 chips ───────── */
-
-    .sources {
+    .file-modal-actions {
+      flex: none;
       display: flex;
-      flex-wrap: wrap;
-      gap: 7px;
-      margin-top: 16px;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 10px;
+      padding: 12px 20px;
+      border-top: 1px solid var(--border);
+      background: var(--bg-subtle);
     }
 
-    .sources:empty { display: none; }
+    /* 次要按钮与主按钮统一高度、内边距与字号，避免底部两个按钮视觉不齐 */
+    .file-modal-actions .ghost-btn,
+    .file-modal-actions .btn-submit {
+      height: 34px;
+      padding: 0 14px;
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      font-weight: 550;
+      line-height: 1;
+    }
 
-    .src-title {
-      flex: 0 0 100%;
-      font-family: var(--mono);
-      font-size: 10px;
-      letter-spacing: .2em;
+    .preview-loading {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--text-tertiary);
+    }
+
+    .help-block h4 {
+      margin: 0 0 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-secondary);
       text-transform: uppercase;
-      color: var(--ink-faint);
-      margin-bottom: 2px;
+      letter-spacing: 0.04em;
     }
 
-    .src-item {
-      font-family: var(--mono);
-      font-size: 10.5px;
-      letter-spacing: .04em;
-      color: var(--accent);
-      background: var(--accent-soft);
-      border: 1px solid var(--accent-line);
-      border-radius: 2px;
-      padding: 3px 8px;
-      word-break: break-all;
-      animation: chip .34s cubic-bezier(.21,.86,.36,1) both;
+    .cli-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 9px 12px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      margin-bottom: 8px;
     }
 
-    /* ───────── 问答正文（Markdown） ───────── */
-
-    .md {
-      margin-top: 20px;
-      min-height: 8px;
-    }
-
-    .md .md-p {
-      margin: 0 0 14px;
-      font-size: 15px;
-      color: var(--ink);
-    }
-
-    .md .md-h {
-      margin: 30px 0 10px;
-      line-height: 1.32;
-      font-weight: 400;
-      letter-spacing: -.015em;
-      color: var(--ink);
-    }
-
-    .md .md-h1 { font-size: 25px; }
-    .md .md-h2 { font-size: 21px; }
-    .md .md-h3 { font-size: 18px; }
-    .md .md-h4 { font-size: 16px; }
-    .md .md-h5,
-    .md .md-h6 { font-size: 14.5px; color: var(--ink-dim); }
-
-    .md .md-h + .md-p { margin-top: 0; }
-
-    .md .md-list {
-      margin: 0 0 14px;
-      padding-left: 22px;
-      color: var(--ink);
-    }
-
-    .md .md-list li { margin: 5px 0; }
-    .md .md-list li::marker { color: var(--accent); }
-
-    .md .md-code {
-      position: relative;
-      margin: 16px 0;
-      padding: 16px 18px;
-      background: var(--bg-inset);
-      border: 1px solid var(--rule);
-      border-left: 2px solid var(--accent-line);
-      border-radius: 2px;
-      overflow-x: auto;
-      font-family: var(--mono);
+    .cli-row code {
+      font-family: var(--font-mono);
       font-size: 12.5px;
-      line-height: 1.66;
-      color: #e4ddcd;
-      tab-size: 2;
+      color: var(--text-primary);
     }
 
-    .md .md-inline {
-      font-family: var(--mono);
+    .cli-row span {
+      font-size: 12px;
+      color: var(--text-tertiary);
+    }
+
+    .shortcut-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .shortcut-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 10px;
+      background: var(--bg-subtle);
+      border-radius: var(--radius-sm);
       font-size: 12.5px;
-      background: var(--bg-inset);
-      border: 1px solid var(--rule-soft);
-      border-radius: 2px;
-      padding: 1px 5px;
-      color: var(--accent);
+      color: var(--text-secondary);
     }
 
-    .md .md-q {
-      margin: 16px 0;
-      padding: 2px 0 2px 16px;
-      border-left: 2px solid var(--rule);
-      color: var(--ink-dim);
-      font-style: italic;
+    /* 移动端侧边栏遮罩 */
+    .drawer-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.45);
+      z-index: 25;
     }
 
-    .md .md-hr {
-      border: none;
-      border-top: 1px solid var(--rule);
-      margin: 26px 0;
+    @keyframes blink {
+      0%, 100% { opacity: 1; }
+      50%      { opacity: 0; }
     }
 
-    .md a {
-      color: var(--accent);
-      text-decoration: none;
-      border-bottom: 1px solid var(--accent-line);
+    @keyframes spin {
+      to { transform: rotate(360deg); }
     }
 
-    .md a:hover { background: var(--accent-soft); }
-
-    .md strong { font-weight: 600; color: var(--ink); }
-    .md em { color: var(--ink-dim); }
-
-    /* ───────── 页脚提示 ───────── */
-
-    .hint {
-      margin-top: 10px;
-      font-family: var(--mono);
-      font-size: 10px;
-      letter-spacing: .14em;
-      color: var(--ink-faint);
-      opacity: .7;
-    }
-
-    /* ───────── 动效 ───────── */
-
-    @keyframes rise {
-      from { opacity: 0; transform: translateY(12px); }
-      to   { opacity: 1; transform: none; }
-    }
-
-    @keyframes chip {
-      from { opacity: 0; transform: translateY(4px); }
-      to   { opacity: 1; transform: none; }
-    }
-
-    @keyframes pulse {
-      0%, 100% { opacity: .35; }
-      50%      { opacity: 1; }
+    @media (max-width: 840px) {
+      .sidebar {
+        position: fixed;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        transform: translateX(-100%);
+        margin-left: 0 !important;
+        box-shadow: var(--shadow-lg);
+      }
+      .sidebar.mobile-open {
+        transform: translateX(0);
+      }
+      .drawer-backdrop.open { display: block; }
+      .stage { padding: 20px 16px 56px; }
+      .answer-card { padding: 18px; }
+      .shortcut-grid { grid-template-columns: 1fr; }
     }
 
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {
-        animation-duration: .001ms !important;
-        animation-iteration-count: 1 !important;
-        transition-duration: .001ms !important;
+        animation-duration: 0.001ms !important;
+        transition-duration: 0.001ms !important;
       }
     }
-
-    /* ───────── 自适应 ───────── */
-
-    @media (max-width: 900px) {
-      .shell { padding: 0 20px 64px; }
-      .layout {
-        grid-template-columns: 1fr;
-        gap: 40px;
-      }
-      .rail {
-        position: static;
-        order: 2;
-      }
-      .main { order: 1; }
-      .docs { max-height: none; }
-      .brand h1 { font-size: 25px; }
-      .masthead { padding-top: 26px; }
-    }
-
-    @media (max-width: 560px) {
-      .field { flex-direction: column; }
-      .field button { padding: 11px 18px; }
-      .hit { padding: 14px 14px 14px 38px; }
-      .md .md-h1 { font-size: 21px; }
-      .md .md-h2 { font-size: 18px; }
-    }
-
-    /* 滚动条也保持一致 */
-    .docs::-webkit-scrollbar,
-    .md .md-code::-webkit-scrollbar { width: 7px; height: 7px; }
-    .docs::-webkit-scrollbar-thumb,
-    .md .md-code::-webkit-scrollbar-thumb {
-      background: var(--rule);
-      border-radius: 0;
-    }
-    .docs::-webkit-scrollbar-track,
-    .md .md-code::-webkit-scrollbar-track { background: transparent; }
   </style>
 </head>
 <body>
-  <div class="grain"></div>
+  <div class="app">
+    <div class="drawer-backdrop" id="drawer-backdrop"></div>
 
-  <div class="shell">
-    <header class="masthead">
-      <div class="brand">
-        <span class="mark">◆</span>
-        <h1>sidemem</h1>
-        <span class="tag">本地知识库</span>
+    <!-- 左侧边栏 -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-header">
+        <div class="brand">
+          <div class="brand-mark">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+              <path d="M7 8.5C7 7.1 8.1 6 9.5 6h5C15.9 6 17 7.1 17 8.5S15.9 11 14.5 11h-5C8.1 11 7 12.1 7 13.5S8.1 16 9.5 16h5c1.4 0 2.5 1.1 2.5 2.5" />
+            </svg>
+          </div>
+          <div class="brand-text">
+            <span class="brand-name">sidemem</span>
+            <span class="brand-sub">本地优先知识库</span>
+          </div>
+        </div>
+        <button class="icon-btn" id="theme-toggle" title="切换深浅色" aria-label="切换深浅色">
+          <svg id="theme-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />
+          </svg>
+        </button>
       </div>
-      <div class="mast-stat" id="stat-docs">—</div>
-    </header>
 
-    <div class="layout">
-      <!-- 左栏：索引 -->
-      <aside class="rail">
-        <section class="block d3">
-          <h2 class="label">索引</h2>
-          <div id="docs" class="docs"><span class="empty">加载中…</span></div>
-        </section>
-      </aside>
+      <nav class="sidebar-nav" aria-label="工作模式">
+        <button class="nav-btn active" data-mode="ask">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3l1.9 5.8L20 10.5l-5.2 3.4L16.5 20 12 16.4 7.5 20l1.7-6.1L4 10.5l6.1-1.7z"/>
+          </svg>
+          <span>AI 提问</span>
+          <kbd>⌘K</kbd>
+        </button>
+        <button class="nav-btn" data-mode="search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
+          </svg>
+          <span>片段检索</span>
+          <kbd>/</kbd>
+        </button>
+      </nav>
 
-      <!-- 主栏：问答 + 检索 -->
-      <div class="main">
-        <section class="block d1">
-          <h2 class="label">问答</h2>
-          <div class="field">
-            <input id="aq" placeholder="用自然语言提问，将基于已索引文档作答" autocomplete="off" />
-            <button id="ago">提问</button>
+      <div class="stats-bar">
+        <div class="stat-chip">
+          <span class="label">文档</span>
+          <span class="val" id="m-docs">—</span>
+        </div>
+        <div class="stat-chip">
+          <span class="label">片段</span>
+          <span class="val" id="m-chunks">—</span>
+        </div>
+      </div>
+
+      <div class="sidebar-tabs" role="tablist">
+        <button class="sidebar-tab active" data-stab="docs" role="tab" aria-selected="true">
+          <span>文档库</span>
+        </button>
+        <button class="sidebar-tab" data-stab="history" role="tab" aria-selected="false">
+          <span>会话历史</span>
+          <span class="badge" id="hist-count">0</span>
+        </button>
+      </div>
+
+      <div class="doc-controls" id="doc-controls">
+        <div class="doc-search-wrap">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
+          </svg>
+          <input id="doc-filter" placeholder="筛选文档…" autocomplete="off" />
+        </div>
+        <button class="sort-toggle" id="sort-toggle" title="切换排序方式">按名称</button>
+      </div>
+
+      <div class="sidebar-body">
+        <div class="sidebar-pane active" id="pane-docs">
+          <div class="sidebar-empty">加载中…</div>
+        </div>
+        <div class="sidebar-pane" id="pane-history">
+          <div class="sidebar-empty">本次会话还没有提问记录</div>
+        </div>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="status-pill" id="conn">
+          <span class="status-dot"></span>
+          <span id="conn-text">连接中</span>
+          <span class="ver-tag" id="m-version"></span>
+        </div>
+        <div class="footer-actions">
+          <button class="icon-btn" id="open-help" title="CLI 与快捷键 (?)" aria-label="CLI 与快捷键">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="4 17 10 11 4 5" />
+              <line x1="12" y1="19" x2="20" y2="19" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 右侧主工作区 -->
+    <div class="main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-btn" id="toggle-sidebar" title="收起/展开侧边栏" aria-label="收起/展开侧边栏">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="3" />
+              <line x1="9" y1="3" x2="9" y2="21" />
+            </svg>
+          </button>
+          <div class="mode-pills" role="tablist">
+            <button class="mode-pill active" data-mode="ask">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3l1.9 5.8L20 10.5l-5.2 3.4L16.5 20 12 16.4 7.5 20l1.7-6.1L4 10.5l6.1-1.7z"/>
+              </svg>
+              提问
+            </button>
+            <button class="mode-pill" data-mode="search">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="7" />
+                <path d="m20 20-3.5-3.5" />
+              </svg>
+              检索
+            </button>
           </div>
-          <div class="hint">回车提交 · 回答流式生成</div>
-          <div id="ask-sources" class="sources"></div>
-          <div id="answer" class="md"></div>
+        </div>
+        <div class="topbar-right">
+          <button class="ghost-btn" id="new-ask-btn" style="display: none;">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <line x1="12" y1="5" x2="12" y2="19" />
+              <line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
+            新提问
+          </button>
+          <button class="ghost-btn" id="refresh-btn" title="刷新文档索引">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <polyline points="21 3 21 9 15 9" />
+            </svg>
+            刷新
+          </button>
+        </div>
+      </header>
+
+      <main class="stage">
+        <!-- 视图 1：AI 提问 -->
+        <section class="view active" id="view-ask">
+          <div class="ask-hero" id="ask-hero">
+            <div class="hero-badge">SQLite 本地向量索引</div>
+            <h1>向你的本地文档提问</h1>
+            <p>回答仅基于你写下的 Markdown 笔记生成，并精确标注每一处原文出处。</p>
+          </div>
+
+          <div class="command-box">
+            <svg class="prefix-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3l1.9 5.8L20 10.5l-5.2 3.4L16.5 20 12 16.4 7.5 20l1.7-6.1L4 10.5l6.1-1.7z"/>
+            </svg>
+            <input id="aq" placeholder="输入自然语言问题，按 Enter 提问…" autocomplete="off" />
+            <button class="btn-submit" id="ago">
+              <span>提问</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="5" y1="12" x2="19" y2="12" />
+                <polyline points="12 5 19 12 12 19" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="suggestions" id="suggestions"></div>
+
+          <div class="ask-thread" id="ask-thread">
+            <h2 class="asked-question" id="asked-question" style="display: none;"></h2>
+            <div class="sources-wrap" id="ask-sources"></div>
+            <div class="answer-card" id="answer-card" style="display: none;">
+              <article class="answer-body" id="answer"></article>
+              <div class="answer-footer" id="answer-actions"></div>
+            </div>
+          </div>
         </section>
 
-        <section class="block d2">
-          <h2 class="label">检索</h2>
-          <div class="field">
-            <input id="q" placeholder="按关键词或语义查找片段" autocomplete="off" />
-            <button id="go">查询</button>
+        <!-- 视图 2：语义检索 -->
+        <section class="view" id="view-search">
+          <div class="search-header">
+            <h2>片段检索</h2>
+            <p>按关键词或语义直达文档原文片段，支持 <kbd>↑</kbd> <kbd>↓</kbd> 切换与 <kbd>Enter</kbd> 展开全文。</p>
           </div>
-          <div id="search-status" class="status"></div>
-          <div id="hits" class="hits"></div>
+
+          <div class="command-box">
+            <svg class="prefix-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+            <input id="q" placeholder="搜索关键词、概念或短语…" autocomplete="off" />
+            <button class="btn-submit" id="go">查询</button>
+          </div>
+
+          <div class="search-toolbar">
+            <div class="segmented" id="limit-seg" role="group" aria-label="结果数量">
+              <button data-limit="5" aria-pressed="true">5 条</button>
+              <button data-limit="10" aria-pressed="false">10 条</button>
+              <button data-limit="20" aria-pressed="false">20 条</button>
+            </div>
+            <span class="search-meta" id="search-status">输入关键词开始检索</span>
+          </div>
+
+          <div class="hits-list" id="hits"></div>
         </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- CLI 与快捷键弹窗 -->
+  <div class="modal-backdrop" id="help-modal" role="dialog" aria-modal="true" aria-labelledby="help-title">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="help-title">CLI 命令与快捷键</h3>
+        <button class="icon-btn" id="close-help" aria-label="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="help-block">
+          <h4>终端索引管理（Web 端只读）</h4>
+          <div class="cli-row">
+            <code>sidemem add ~/notes</code>
+            <span>添加或更新文档</span>
+          </div>
+          <div class="cli-row">
+            <code>sidemem prune</code>
+            <span>清理已删除文件的索引</span>
+          </div>
+        </div>
+        <div class="help-block">
+          <h4>键盘快捷键</h4>
+          <div class="shortcut-grid">
+            <div class="shortcut-item"><span>聚焦提问</span><kbd>⌘K / Ctrl+K</kbd></div>
+            <div class="shortcut-item"><span>聚焦检索</span><kbd>/</kbd></div>
+            <div class="shortcut-item"><span>选择片段</span><kbd>↑ ↓</kbd></div>
+            <div class="shortcut-item"><span>展开选中片段</span><kbd>Enter</kbd></div>
+            <div class="shortcut-item"><span>打开本面板</span><kbd>?</kbd></div>
+            <div class="shortcut-item"><span>取消聚焦/关闭</span><kbd>Esc</kbd></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 本地文件预览弹窗 -->
+  <div class="modal-backdrop" id="file-modal" role="dialog" aria-modal="true" aria-labelledby="file-modal-title">
+    <div class="modal file-modal">
+      <div class="modal-head">
+        <div class="file-modal-title">
+          <h3 id="file-modal-title">文档预览</h3>
+          <span class="file-modal-path" id="file-modal-path"></span>
+        </div>
+        <button class="icon-btn" id="close-file-modal" aria-label="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <div class="file-modal-body" id="file-modal-body"></div>
+      <div class="file-modal-actions">
+        <button class="ghost-btn" id="copy-file-path">复制路径</button>
+        <button class="btn-submit" id="open-file-btn">用默认程序打开</button>
       </div>
     </div>
   </div>
 
   <script>
-    const qInput = document.getElementById('q');
-    const goBtn = document.getElementById('go');
-    const searchStatus = document.getElementById('search-status');
-    const hitsBox = document.getElementById('hits');
-    const docsBox = document.getElementById('docs');
-    const aqInput = document.getElementById('aq');
-    const aBtn = document.getElementById('ago');
-    const askSources = document.getElementById('ask-sources');
-    const answerBox = document.getElementById('answer');
-    const statDocs = document.getElementById('stat-docs');
+    const $ = (id) => document.getElementById(id);
+
+    const sidebar = $('sidebar');
+    const drawerBackdrop = $('drawer-backdrop');
+    const aqInput = $('aq');
+    const aBtn = $('ago');
+    const askHero = $('ask-hero');
+    const askedQuestion = $('asked-question');
+    const askSources = $('ask-sources');
+    const answerCard = $('answer-card');
+    const answerBox = $('answer');
+    const answerActions = $('answer-actions');
+    const suggestionsBox = $('suggestions');
+    const newAskBtn = $('new-ask-btn');
+
+    const qInput = $('q');
+    const goBtn = $('go');
+    const searchStatus = $('search-status');
+    const hitsBox = $('hits');
+
+    const docsPane = $('pane-docs');
+    const historyPane = $('pane-history');
+    const docFilter = $('doc-filter');
+    const docControls = $('doc-controls');
+    const sortToggle = $('sort-toggle');
+    const histCount = $('hist-count');
+    const helpModal = $('help-modal');
+
+    const fileModal = $('file-modal');
+    const fileModalTitle = $('file-modal-title');
+    const fileModalPath = $('file-modal-path');
+    const fileModalBody = $('file-modal-body');
+    const openFileBtn = $('open-file-btn');
+    const copyFilePathBtn = $('copy-file-path');
+
+    // 当前预览的文档绝对路径；空串表示弹层未处于有效预览状态。
+    let previewPath = '';
+
+    const state = {
+      mode: 'ask',
+      limit: 5,
+      sort: 'name',
+      documents: [],
+      selectedHit: -1,
+      history: [],
+      activeHistoryIdx: -1,
+      lastAnswer: '',
+    };
+
+    // ---------- 工具函数 ----------
 
     function escapeHtml(value) {
       return String(value)
@@ -658,8 +1964,22 @@
         .replace(/"/g, '&quot;');
     }
 
-    // ---------- 轻量 Markdown 渲染 ----------
-    // 先整体转义，再按行做块级解析，最后做行内替换，避免注入。
+    function lineRange(meta) {
+      const start = meta && meta.start_line;
+      const end = meta && meta.end_line;
+      if (!start || !end) return '';
+      return start === end ? `L${start}` : `L${start}–L${end}`;
+    }
+
+    function fileName(path) {
+      return String(path || '').split('/').pop() || path;
+    }
+
+    function formatTime(date) {
+      return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+    }
+
+    // ---------- 轻量安全 Markdown 渲染 ----------
 
     function renderInline(raw) {
       const codes = [];
@@ -678,6 +1998,60 @@
       });
     }
 
+    // 表格行必须以 `|` 开头；单个 `a | b` 的普通句子不会被误判。
+    function isTableRow(line) {
+      return /^\s*\|/.test(line);
+    }
+
+    function parseTableCells(line) {
+      let text = line.trim();
+      if (text.startsWith('|')) text = text.slice(1);
+      if (text.endsWith('|')) text = text.slice(0, -1);
+      return text.split('|').map((cell) => cell.trim());
+    }
+
+    function isTableDelimiter(line) {
+      if (!isTableRow(line)) return false;
+      const cells = parseTableCells(line);
+      return cells.length > 0 && cells.every((cell) => /^:?-{3,}:?$/.test(cell));
+    }
+
+    function tableAlignment(cell) {
+      const left = cell.startsWith(':');
+      const right = cell.endsWith(':');
+      if (left && right) return 'center';
+      if (right) return 'right';
+      if (left) return 'left';
+      return '';
+    }
+
+    function renderTable(headers, alignments, rows) {
+      const cell = (tag, text, index) => {
+        const align = alignments[index] ? ` style="text-align:${alignments[index]}"` : '';
+        return `<${tag}${align}>${renderInline(text)}</${tag}>`;
+      };
+      const head = headers.map((header, index) => cell('th', header, index)).join('');
+      const bodyRows = rows
+        .map((row) => `<tr>${headers.map((_, index) => cell('td', row[index] || '', index)).join('')}</tr>`)
+        .join('');
+      const body = bodyRows ? `<tbody>${bodyRows}</tbody>` : '';
+      return `<div class="md-table-wrap"><table class="md-table"><thead><tr>${head}</tr></thead>${body}</table></div>`;
+    }
+
+    // 列表项之间允许空行（loose list）：空行不结束列表，否则每段都会重新从 1 编号。
+    function nextNonBlankLine(lines, from) {
+      for (let index = from; index < lines.length; index += 1) {
+        if (lines[index].trim()) return lines[index];
+      }
+      return '';
+    }
+
+    function continuesList(line, listType) {
+      return listType === 'ul'
+        ? /^\s*[-*+]\s+/.test(line)
+        : /^\s*\d+\.\s+/.test(line);
+    }
+
     function renderMarkdown(source) {
       const lines = String(source).split('\n');
       const out = [];
@@ -692,7 +2066,8 @@
         }
       };
 
-      for (const line of lines) {
+      for (let i = 0; i < lines.length; i += 1) {
+        const line = lines[i];
         if (/^```/.test(line.trim())) {
           if (inCode) {
             out.push(`<pre class="md-code"><code>${escapeHtml(codeBuffer.join('\n'))}</code></pre>`);
@@ -711,7 +2086,10 @@
         }
 
         if (!line.trim()) {
-          closeList();
+          const next = nextNonBlankLine(lines, i + 1);
+          if (!(listType && next && continuesList(next, listType))) {
+            closeList();
+          }
           continue;
         }
 
@@ -735,6 +2113,22 @@
           continue;
         }
 
+        // 表头行 + 分隔行（| --- | --- |）才算表格，随后连续的行属于表体。
+        if (isTableRow(line) && i + 1 < lines.length && isTableDelimiter(lines[i + 1])) {
+          closeList();
+          const headers = parseTableCells(line);
+          const alignments = parseTableCells(lines[i + 1]).map(tableAlignment);
+          i += 2;
+          const rows = [];
+          while (i < lines.length && isTableRow(lines[i])) {
+            rows.push(parseTableCells(lines[i]));
+            i += 1;
+          }
+          i -= 1; // 抵消外层循环的 i += 1
+          out.push(renderTable(headers, alignments, rows));
+          continue;
+        }
+
         const bullet = line.match(/^\s*[-*+]\s+(.*)$/);
         if (bullet) {
           if (listType !== 'ul') {
@@ -746,14 +2140,16 @@
           continue;
         }
 
-        const ordered = line.match(/^\s*\d+\.\s+(.*)$/);
+        const ordered = line.match(/^\s*(\d+)\.\s+(.*)$/);
         if (ordered) {
+          const number = Number(ordered[1]);
           if (listType !== 'ol') {
             closeList();
-            out.push('<ol class="md-list">');
+            // 列表被代码块/段落打断后，新列表按源文件里的序号继续显示，避免重排成 1。
+            out.push(number > 1 ? `<ol class="md-list" start="${number}">` : '<ol class="md-list">');
             listType = 'ol';
           }
-          out.push(`<li>${renderInline(ordered[1])}</li>`);
+          out.push(`<li>${renderInline(ordered[2])}</li>`);
           continue;
         }
 
@@ -768,47 +2164,129 @@
       return out.join('\n');
     }
 
-    // ---------- 参考来源 ----------
-
-    function renderSources(hits) {
-      askSources.innerHTML = '';
-      if (!hits || !hits.length) {
-        askSources.innerHTML = '<span class="empty">未命中参考文档</span>';
-        return;
-      }
-
-      const title = document.createElement('div');
-      title.className = 'src-title';
-      title.textContent = `参考来源 · ${hits.length}`;
-      askSources.appendChild(title);
-
-      hits.forEach((hit, index) => {
-        const meta = hit.chunk_metadata || {};
-        const name = String(hit.path || '').split('/').pop() || hit.path;
-        let line = '';
-        if (meta.start_line && meta.end_line) {
-          line = meta.start_line === meta.end_line
-            ? `:L${meta.start_line}`
-            : `:L${meta.start_line}-L${meta.end_line}`;
-        }
-        const item = document.createElement('div');
-        item.className = 'src-item';
-        item.style.animationDelay = `${index * 40}ms`;
-        item.textContent = `[doc_${index + 1}] ${name}${line}`;
-        item.title = hit.path || '';
-        askSources.appendChild(item);
-      });
+    // 片段是否来自 Markdown 文档：优先看文档元数据，缺失时退回扩展名。
+    function hitIsMarkdown(hit) {
+      const meta = hit && hit.doc_metadata;
+      const extension = meta && meta.extension
+        ? String(meta.extension)
+        : String((hit && hit.path) || '').split('.').pop();
+      return extension.toLowerCase() === 'md';
     }
 
-    /**
-     * 读取 JSON 响应，并把失败原因完整暴露出来。
-     *
-     * 之前直接 `response.json()`：一旦服务端返回的是纯文本（例如 axum 的
-     * 提取器拒绝会返回 `Failed to parse ...` 这类 text/plain），
-     * 抛出的 JSON 语法错误会掩盖真实原因。这里改为先取文本再解析，
-     * 并带上状态码与响应片段。
-     */
-    async function parseJsonResponse(response, url) {
+    // 预览按字符截断，可能把行内代码切成半截；补上闭合的反引号，
+    // 避免片段末尾露出裸 `。围栏代码块交给 renderMarkdown 自行收口。
+    function closeDanglingInlineCode(source) {
+      const lines = String(source).split('\n');
+      let inFence = false;
+      for (const line of lines) {
+        if (/^\s*```/.test(line)) inFence = !inFence;
+      }
+      if (inFence) return source;
+      const last = lines.length - 1;
+      const ticks = (lines[last].match(/`/g) || []).length;
+      if (ticks % 2 === 1) lines[last] += '`';
+      return lines.join('\n');
+    }
+
+    // 命中片段的正文 HTML：Markdown 渲染，`.txt` 保留纯文本换行。
+    function renderHitBody(hit) {
+      if (!hitIsMarkdown(hit)) {
+        return `<div class="hit-body plain">${escapeHtml(hit.content)}</div>`;
+      }
+      const source = hit.truncated ? closeDanglingInlineCode(hit.content) : hit.content;
+      return `<div class="hit-body md-body">${renderMarkdown(source)}</div>`;
+    }
+
+    // 展开全文时把同一个正文容器切到新内容，渲染方式与首屏一致。
+    function applyHitBody(element, hit) {
+      const markdown = hitIsMarkdown(hit);
+      element.classList.toggle('md-body', markdown);
+      element.classList.toggle('plain', !markdown);
+      if (markdown) {
+        element.innerHTML = renderMarkdown(hit.content);
+      } else {
+        element.textContent = hit.content;
+      }
+    }
+
+    // ---------- 本地文件链接（file:// 由本地服务中转） ----------
+
+    // 从 `file://` 链接还原绝对路径。
+    // 浏览器禁止 http 页面跳转 file://，所以点击改由应用内预览处理。
+    // 兼容 `file:///Users/x.md` 与 AI 偶尔写成的 `file://User/...` 少斜杠形式。
+    function filePathFromHref(href) {
+      let raw = String(href).replace(/^file:\/\//i, '');
+      if (!raw.startsWith('/')) raw = '/' + raw;
+      try {
+        raw = decodeURIComponent(raw);
+      } catch (error) {
+        // 保留原文，交给服务端给出明确的「无法访问」提示。
+      }
+      return raw.split('#')[0];
+    }
+
+    // 打开文档预览弹层，并读取已索引文件的完整内容。
+    async function openFilePreview(path) {
+      previewPath = path;
+      fileModalTitle.textContent = fileName(path) || '文档预览';
+      fileModalPath.textContent = path;
+      fileModalBody.className = 'file-modal-body';
+      fileModalBody.innerHTML = '<div class="preview-loading"><span class="spinner"></span> 加载中…</div>';
+      fileModal.classList.add('open');
+
+      try {
+        const response = await fetch(`/api/file?path=${encodeURIComponent(path)}`);
+        const data = await parseJsonResponse(response);
+        previewPath = data.path || path;
+        fileModalTitle.textContent = fileName(previewPath);
+        fileModalPath.textContent = previewPath;
+        const isMarkdown = String(data.extension || '').toLowerCase() === 'md';
+        fileModalBody.className = isMarkdown ? 'file-modal-body answer-body' : 'file-modal-body';
+        fileModalBody.innerHTML = isMarkdown
+          ? renderMarkdown(data.content)
+          : `<pre class="plain-text">${escapeHtml(data.content)}</pre>`;
+        fileModalBody.scrollTop = 0;
+      } catch (error) {
+        fileModalBody.className = 'file-modal-body';
+        fileModalBody.innerHTML = `<div class="error-banner">${escapeHtml(humanizeError(error, '无法读取文件'))}</div>`;
+      }
+    }
+
+    function closeFilePreview() {
+      fileModal.classList.remove('open');
+      previewPath = '';
+    }
+
+    // 让本地服务用系统默认程序打开当前预览的文档。
+    async function openPreviewInSystem() {
+      if (!previewPath) return;
+      openFileBtn.disabled = true;
+      try {
+        const response = await fetch('/api/open', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: previewPath }),
+        });
+        await parseJsonResponse(response);
+        openFileBtn.textContent = '已交给系统打开';
+      } catch (error) {
+        openFileBtn.textContent = '打开失败';
+        fileModalBody.querySelectorAll('.open-error').forEach((el) => el.remove());
+        fileModalBody.insertAdjacentHTML(
+          'afterbegin',
+          `<div class="error-banner open-error">${escapeHtml(humanizeError(error, '打开失败'))}</div>`
+        );
+      } finally {
+        setTimeout(() => {
+          openFileBtn.disabled = false;
+          openFileBtn.textContent = '用默认程序打开';
+        }, 1800);
+      }
+    }
+
+    // ---------- 网络与错误处理 ----------
+
+    async function parseJsonResponse(response) {
       const text = await response.text();
       let data = null;
       try {
@@ -828,120 +2306,311 @@
       return data;
     }
 
-    // ---------- 索引 ----------
+    function humanizeError(error, fallback) {
+      const message = (error && error.message) || String(error);
+      if (message.includes('EMBEDDING_API_KEY')) {
+        return '尚未配置 Embedding 服务。请在 config.toml 填写 embedding_api_key，或设置环境变量 EMBEDDING_API_KEY 后重启。';
+      }
+      if (message.includes('LLM_API_KEY')) {
+        return '尚未配置对话模型。请在 config.toml 填写 llm_api_key，或设置环境变量 LLM_API_KEY 后重启。';
+      }
+      return `${fallback}：${message}`;
+    }
+
+    // ---------- 模式与视图切换 ----------
+
+    function switchMode(mode) {
+      state.mode = mode;
+      document.querySelectorAll('[data-mode]').forEach((el) => {
+        el.classList.toggle('active', el.dataset.mode === mode);
+      });
+      $('view-ask').classList.toggle('active', mode === 'ask');
+      $('view-search').classList.toggle('active', mode === 'search');
+      closeMobileDrawer();
+    }
+
+    function switchSidebarTab(tab) {
+      document.querySelectorAll('.sidebar-tab').forEach((btn) => {
+        const active = btn.dataset.stab === tab;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', String(active));
+      });
+      docsPane.classList.toggle('active', tab === 'docs');
+      historyPane.classList.toggle('active', tab === 'history');
+      docControls.style.display = tab === 'docs' ? 'flex' : 'none';
+    }
+
+    function closeMobileDrawer() {
+      sidebar.classList.remove('mobile-open');
+      drawerBackdrop.classList.remove('open');
+    }
+
+    // ---------- 健康检查 ----------
+
+    async function loadHealth() {
+      const pill = $('conn');
+      try {
+        const response = await fetch('/api/health');
+        const data = await parseJsonResponse(response);
+        pill.classList.add('ok');
+        pill.classList.remove('bad');
+        $('conn-text').textContent = '服务正常';
+        $('m-version').textContent = data.version ? `v${data.version}` : '';
+      } catch {
+        pill.classList.add('bad');
+        pill.classList.remove('ok');
+        $('conn-text').textContent = '连接失败';
+      }
+    }
+
+    // ---------- 文档库 ----------
+
+    function renderDocs() {
+      const keyword = docFilter.value.trim().toLowerCase();
+      let list = state.documents;
+      if (keyword) {
+        list = list.filter((doc) => doc.path.toLowerCase().includes(keyword));
+      }
+      list = list.slice();
+      if (state.sort === 'chunks') {
+        list.sort((a, b) => b.chunks - a.chunks || a.path.localeCompare(b.path));
+      } else {
+        list.sort((a, b) => a.path.localeCompare(b.path));
+      }
+
+      if (!state.documents.length) {
+        docsPane.innerHTML =
+          '<div class="sidebar-empty">还没有索引任何文档<br/><code>sidemem add &lt;路径&gt;</code></div>';
+        return;
+      }
+      if (!list.length) {
+        docsPane.innerHTML = `<div class="sidebar-empty">未找到包含「${escapeHtml(docFilter.value.trim())}」的文档</div>`;
+        return;
+      }
+
+      docsPane.innerHTML = list
+        .map((doc) => `
+          <div class="doc-item" data-path="${escapeHtml(doc.path)}">
+            <div class="doc-item-row">
+              <svg class="doc-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                <polyline points="14 2 14 8 20 8"/>
+              </svg>
+              <span class="doc-title" title="${escapeHtml(doc.path)}">${escapeHtml(fileName(doc.path))}</span>
+              <span class="doc-chunks">${doc.chunks}</span>
+            </div>
+            <div class="doc-path" title="${escapeHtml(doc.path)}">${escapeHtml(doc.path)}</div>
+            <div class="doc-hover-actions">
+              <button class="mini-pill" data-act="ask">提问</button>
+              <button class="mini-pill" data-act="search">检索</button>
+              <button class="mini-pill" data-act="copy">复制路径</button>
+            </div>
+          </div>`)
+        .join('');
+
+      docsPane.querySelectorAll('.doc-item').forEach((card) => {
+        const path = card.dataset.path;
+        const name = fileName(path);
+
+        card.querySelector('[data-act="ask"]').addEventListener('click', () => {
+          switchMode('ask');
+          aqInput.value = `${name} 讲了什么？`;
+          runAsk();
+        });
+
+        card.querySelector('[data-act="search"]').addEventListener('click', () => {
+          switchMode('search');
+          qInput.value = name.replace(/\.[^.]+$/, '');
+          qInput.focus();
+          runSearch();
+        });
+
+        card.querySelector('[data-act="copy"]').addEventListener('click', async (event) => {
+          const btn = event.currentTarget;
+          try {
+            await navigator.clipboard.writeText(path);
+            btn.textContent = '已复制';
+          } catch {
+            btn.textContent = '失败';
+          }
+          setTimeout(() => { btn.textContent = '复制路径'; }, 1400);
+        });
+      });
+    }
+
+    function renderSuggestions() {
+      suggestionsBox.innerHTML = '';
+      if (!state.documents.length) return;
+      state.documents.slice(0, 3).forEach((doc) => {
+        const name = fileName(doc.path);
+        const chip = document.createElement('button');
+        chip.className = 'suggestion-chip';
+        chip.innerHTML =
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3l1.9 5.8L20 10.5l-5.2 3.4L16.5 20 12 16.4 7.5 20l1.7-6.1L4 10.5l6.1-1.7z"/></svg>' +
+          `<span>${escapeHtml(name)} 讲了什么？</span>`;
+        chip.addEventListener('click', () => {
+          aqInput.value = `${name} 讲了什么？`;
+          runAsk();
+        });
+        suggestionsBox.appendChild(chip);
+      });
+    }
 
     async function loadDocs() {
       try {
         const response = await fetch('/api/docs');
-        const data = await parseJsonResponse(response, '/api/docs');
-
-        statDocs.innerHTML = `<b>${data.total}</b> 篇 · ${data.documents.reduce((n, d) => n + d.chunks, 0)} 片段`;
-
-        if (!data.documents.length) {
-          docsBox.innerHTML = '<span class="empty">尚未索引任何文档</span>';
-          return;
-        }
-        docsBox.innerHTML = data.documents
-          .map((doc) => {
-            const name = String(doc.path).split('/').pop() || doc.path;
-            return `
-              <div class="doc" title="${escapeHtml(doc.path)}">
-                <span class="p">${escapeHtml(name)}</span>
-                <span class="c">${doc.chunks}</span>
-              </div>`;
-          })
-          .join('');
+        const data = await parseJsonResponse(response);
+        state.documents = data.documents || [];
+        $('m-docs').textContent = data.total;
+        $('m-chunks').textContent = state.documents.reduce((n, d) => n + d.chunks, 0);
+        renderDocs();
+        renderSuggestions();
       } catch (error) {
-        docsBox.innerHTML = `<span class="empty">加载失败 · ${escapeHtml(error.message)}</span>`;
+        docsPane.innerHTML = `<div class="sidebar-empty">加载失败：${escapeHtml(error.message)}</div>`;
       }
     }
 
-    // ---------- 检索 ----------
+    // ---------- 提问与回答 ----------
 
-    async function runSearch() {
-      const q = qInput.value.trim();
-      if (!q) return;
+    function resetAskView() {
+      askHero.classList.remove('compact');
+      suggestionsBox.style.display = 'flex';
+      askedQuestion.style.display = 'none';
+      askSources.innerHTML = '';
+      answerCard.style.display = 'none';
+      answerBox.innerHTML = '';
+      answerActions.innerHTML = '';
+      newAskBtn.style.display = 'none';
+      state.activeHistoryIdx = -1;
+      state.lastAnswer = '';
+      renderHistory();
+      aqInput.value = '';
+      aqInput.focus();
+    }
 
-      goBtn.disabled = true;
-      searchStatus.className = 'status';
-      searchStatus.textContent = '检索中';
-      hitsBox.innerHTML = '';
+    function renderSources(hits) {
+      askSources.innerHTML = '';
+      if (!hits || !hits.length) return;
 
-      try {
-        const response = await fetch(`/api/search?q=${encodeURIComponent(q)}&limit=5`);
-        const data = await parseJsonResponse(response, '/api/search');
+      const label = document.createElement('div');
+      label.className = 'section-micro-label';
+      label.innerHTML =
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+        '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>' +
+        `参考来源 (${hits.length})`;
 
-        searchStatus.textContent = `命中 ${data.hits.length} 条`;
-        if (!data.hits.length) {
-          sideNote('没有匹配内容');
-          return;
+      const grid = document.createElement('div');
+      grid.className = 'sources-grid';
+
+      hits.forEach((hit, index) => {
+        const card = document.createElement('div');
+        card.className = 'source-card';
+        card.title = hit.path || '';
+
+        const lines = lineRange(hit.chunk_metadata);
+        card.innerHTML = `
+          <span class="source-num">${index + 1}</span>
+          <span class="source-name">${escapeHtml(fileName(hit.path))}</span>
+          ${lines ? `<span class="source-lines">${lines}</span>` : ''}`;
+        grid.appendChild(card);
+      });
+
+      askSources.append(label, grid);
+    }
+
+    function renderAnswerActions() {
+      answerActions.innerHTML = '';
+      if (!state.lastAnswer) return;
+
+      const left = document.createElement('div');
+      left.className = 'answer-footer-left';
+
+      const copyBtn = document.createElement('button');
+      copyBtn.className = 'ghost-btn';
+      copyBtn.innerHTML =
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+        '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>' +
+        '<span>复制回答</span>';
+      copyBtn.addEventListener('click', async () => {
+        const span = copyBtn.querySelector('span');
+        try {
+          await navigator.clipboard.writeText(state.lastAnswer);
+          span.textContent = '已复制';
+        } catch {
+          span.textContent = '复制失败';
         }
-        hitsBox.innerHTML = data.hits
-          .map((hit, index) => {
-            const note = hit.truncated
-              ? `<button class="more" data-index="${index}">展开全文 · 共 ${hit.total_chars} 字</button>`
-              : '';
-            return `
-              <div class="hit">
-                <div class="src">${escapeHtml(hit.path)}</div>
-                <pre data-index="${index}">${escapeHtml(hit.content)}</pre>
-                ${note}
-              </div>`;
-          })
-          .join('');
+        setTimeout(() => { span.textContent = '复制回答'; }, 1600);
+      });
 
-        // 「展开全文」按需拉取完整内容，避免默认就把所有长片段塞进页面。
-        hitsBox.querySelectorAll('button.more').forEach((button) => {
-          button.addEventListener('click', async () => {
-            const index = Number(button.dataset.index);
-            button.disabled = true;
-            button.textContent = '加载中…';
-            try {
-              const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&limit=5&full=1`);
-              const full = await parseJsonResponse(res, '/api/search?full=1');
-              const pre = hitsBox.querySelector(`pre[data-index="${index}"]`);
-              if (pre && full.hits[index]) {
-                pre.textContent = full.hits[index].content;
-                button.remove();
-              }
-            } catch (err) {
-              button.disabled = false;
-              button.textContent = `加载失败 · ${err.message}`;
-            }
-          });
+      left.appendChild(copyBtn);
+      answerActions.appendChild(left);
+    }
+
+    function renderHistory() {
+      histCount.textContent = String(state.history.length);
+      if (!state.history.length) {
+        historyPane.innerHTML = '<div class="sidebar-empty">本次会话还没有提问记录</div>';
+        return;
+      }
+
+      historyPane.innerHTML = '';
+      for (let i = state.history.length - 1; i >= 0; i--) {
+        const entry = state.history[i];
+        const btn = document.createElement('button');
+        btn.className = 'hist-item' + (i === state.activeHistoryIdx ? ' active' : '');
+        btn.innerHTML = `
+          <span class="hist-q">${escapeHtml(entry.q)}</span>
+          <span class="hist-meta">
+            <span>${entry.sources ? entry.sources.length : 0} 处来源</span>
+            <span>${entry.time}</span>
+          </span>`;
+        btn.addEventListener('click', () => {
+          switchMode('ask');
+          state.activeHistoryIdx = i;
+          state.lastAnswer = entry.answer;
+          askHero.classList.add('compact');
+          suggestionsBox.style.display = 'none';
+          newAskBtn.style.display = 'inline-flex';
+          aqInput.value = entry.q;
+          askedQuestion.textContent = entry.q;
+          askedQuestion.style.display = 'block';
+          renderSources(entry.sources || []);
+          answerCard.style.display = 'block';
+          answerBox.className = 'answer-body';
+          answerBox.innerHTML = renderMarkdown(entry.answer);
+          renderAnswerActions();
+          renderHistory();
         });
-      } catch (error) {
-        searchStatus.className = 'status error';
-        searchStatus.textContent = `检索失败 · ${error.message}`;
-      } finally {
-        goBtn.disabled = false;
+        historyPane.appendChild(btn);
       }
     }
-
-    function sideNote(text) {
-      hitsBox.innerHTML = `<span class="empty">${escapeHtml(text)}</span>`;
-    }
-
-    // ---------- 问答（SSE 流式） ----------
 
     async function runAsk() {
       const q = aqInput.value.trim();
       if (!q) return;
 
       aBtn.disabled = true;
+      askHero.classList.add('compact');
+      suggestionsBox.style.display = 'none';
+      newAskBtn.style.display = 'inline-flex';
+
+      askedQuestion.textContent = q;
+      askedQuestion.style.display = 'block';
       askSources.innerHTML = '';
-      answerBox.className = 'md';
-      answerBox.innerHTML = '<span class="status">检索文档中</span>';
+      answerCard.style.display = 'block';
+      answerActions.innerHTML = '';
+      answerBox.className = 'answer-body';
+      answerBox.innerHTML = '<div class="loading-state"><span class="spinner"></span>正在检索相关文档并组织回答…</div>';
+      state.lastAnswer = '';
 
       let answer = '';
+      let currentSources = [];
       let firstTokenSeen = false;
       let paintScheduled = false;
 
       const paint = () => {
         paintScheduled = false;
         answerBox.innerHTML = renderMarkdown(answer);
-        const nearBottom = window.innerHeight + window.scrollY >= document.body.scrollHeight - 120;
-        if (nearBottom) window.scrollTo({ top: document.body.scrollHeight });
       };
 
       const schedulePaint = () => {
@@ -955,29 +2624,44 @@
         const dataLines = [];
         for (const line of block.split('\n')) {
           if (line.startsWith('event:')) event = line.slice(6).trim();
-          // SSE 规范：`data:` 后紧跟的一个空格是分隔符，只移除这一个。
           else if (line.startsWith('data:')) dataLines.push(line.slice(5).replace(/^ /, ''));
         }
         const data = dataLines.join('\n');
 
         if (event === 'sources') {
           try {
-            renderSources(JSON.parse(data));
+            currentSources = JSON.parse(data);
+            renderSources(currentSources);
           } catch {
+            currentSources = [];
             renderSources([]);
           }
         } else if (event === 'token') {
           if (!firstTokenSeen) {
             firstTokenSeen = true;
             answerBox.innerHTML = '';
+            answerBox.classList.add('streaming');
           }
           answer += data;
           schedulePaint();
         } else if (event === 'done') {
-          if (answer) paint();
+          answerBox.classList.remove('streaming');
+          if (answer) {
+            paint();
+            state.lastAnswer = answer;
+            renderAnswerActions();
+            state.history.push({
+              q,
+              answer,
+              sources: currentSources,
+              time: formatTime(new Date()),
+            });
+            state.activeHistoryIdx = state.history.length - 1;
+            renderHistory();
+          }
         } else if (event === 'error') {
-          answerBox.className = 'md';
-          answerBox.innerHTML = `<span class="status error">提问失败 · ${escapeHtml(data)}</span>`;
+          answerBox.className = 'answer-body';
+          answerBox.innerHTML = `<div class="error-banner">${escapeHtml(data)}</div>`;
         }
       };
 
@@ -1010,54 +2694,299 @@
 
         if (buffer.trim()) handleSseBlock(buffer);
       } catch (error) {
-        answerBox.className = 'md';
-        answerBox.innerHTML = `<span class="status error">提问失败 · ${escapeHtml(error.message)}</span>`;
+        answerBox.className = 'answer-body';
+        answerBox.innerHTML = `<div class="error-banner">${escapeHtml(humanizeError(error, '提问失败'))}</div>`;
       } finally {
+        answerBox.classList.remove('streaming');
         aBtn.disabled = false;
       }
     }
 
-    aBtn.addEventListener('click', runAsk);
-    goBtn.addEventListener('click', runSearch);
+    // ---------- 片段检索 ----------
 
-    /**
-     * 绑定「回车提交」，并避开中文输入法的候选选字回车。
-     *
-     * 使用中文输入法时，按回车常常是用来确认候选字，此时 keydown 也会收到
-     * Enter，但 event.isComposing 为 true（或 keyCode 为 229）。
-     * 只有真正结束一段输入后的回车才应当提交。
-     */
+    function selectHit(index) {
+      const cards = [...hitsBox.querySelectorAll('.hit-card')];
+      if (!cards.length) return;
+      state.selectedHit = Math.max(0, Math.min(index, cards.length - 1));
+      cards.forEach((card, i) => card.classList.toggle('selected', i === state.selectedHit));
+      cards[state.selectedHit].scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+
+    function expandHit(index) {
+      const button = hitsBox.querySelector(`button.hit-more[data-index="${index}"]`);
+      if (button) button.click();
+    }
+
+    async function runSearch() {
+      const q = qInput.value.trim();
+      if (!q) return;
+
+      goBtn.disabled = true;
+      searchStatus.className = 'search-meta';
+      searchStatus.innerHTML = '<span class="spinner" style="width:12px;height:12px;"></span> 检索中…';
+      hitsBox.innerHTML = '';
+      state.selectedHit = -1;
+
+      try {
+        const response = await fetch(
+          `/api/search?q=${encodeURIComponent(q)}&limit=${state.limit}`
+        );
+        const data = await parseJsonResponse(response);
+
+        searchStatus.textContent = `命中 ${data.hits.length} 条片段`;
+        if (!data.hits.length) {
+          hitsBox.innerHTML = '<div class="empty-state">没有匹配的片段，换个关键词或更宽泛的描述试试。</div>';
+          return;
+        }
+
+        const maxScore = Math.max(...data.hits.map((h) => (typeof h.score === 'number' ? h.score : 0)), 0.0001);
+
+        hitsBox.innerHTML = data.hits
+          .map((hit, index) => {
+            const lines = lineRange(hit.chunk_metadata);
+            const isLast = index === data.hits.length - 1;
+            const more = hit.truncated && !isLast
+              ? `<div class="hit-actions"><button class="hit-more" data-index="${index}">展开全文 · 共 ${hit.total_chars} 字</button></div>`
+              : '';
+            const hasScore = typeof hit.score === 'number';
+            const scoreStr = hasScore ? hit.score.toFixed(4) : '';
+            const pct = hasScore ? Math.max(12, Math.min(100, Math.round((hit.score / maxScore) * 100))) : 0;
+
+            return `
+              <article class="hit-card" data-index="${index}">
+                <div class="hit-head">
+                  <span class="hit-rank">${index + 1}</span>
+                  <span class="hit-file" title="${escapeHtml(hit.path)}">${escapeHtml(fileName(hit.path))}</span>
+                  ${lines ? `<span class="hit-lines">${lines}</span>` : ''}
+                  ${hasScore ? `
+                    <span class="hit-score-wrap" title="相关度得分 ${scoreStr}">
+                      <span class="score-bar"><span class="score-fill" style="width:${pct}%"></span></span>
+                      <span class="hit-score">${scoreStr}</span>
+                    </span>` : ''}
+                </div>
+                ${renderHitBody(hit)}
+                ${more}
+              </article>`;
+          })
+          .join('');
+
+        hitsBox.querySelectorAll('button.hit-more').forEach((button) => {
+          button.addEventListener('click', async (event) => {
+            event.stopPropagation();
+            const index = Number(button.dataset.index);
+            button.disabled = true;
+            button.textContent = '加载全文中…';
+            try {
+              const res = await fetch(
+                `/api/search?q=${encodeURIComponent(q)}&limit=${state.limit}&full=1`
+              );
+              const full = await parseJsonResponse(res);
+              const body = hitsBox.querySelector(`.hit-card[data-index="${index}"] .hit-body`);
+              if (body && full.hits[index]) {
+                applyHitBody(body, full.hits[index]);
+                button.parentElement.remove();
+              }
+            } catch (err) {
+              button.disabled = false;
+              button.textContent = `加载失败：${err.message}`;
+            }
+          });
+        });
+
+        hitsBox.querySelectorAll('.hit-card').forEach((card) => {
+          card.addEventListener('click', () => selectHit(Number(card.dataset.index)));
+        });
+      } catch (error) {
+        searchStatus.className = 'search-meta error';
+        searchStatus.textContent = humanizeError(error, '检索失败');
+      } finally {
+        goBtn.disabled = false;
+      }
+    }
+
+    // ---------- 主题切换 ----------
+
+    function updateThemeIcon() {
+      const dark = document.documentElement.dataset.theme === 'dark';
+      $('theme-icon').innerHTML = dark
+        ? '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>'
+        : '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/>';
+    }
+
+    function toggleTheme() {
+      const root = document.documentElement;
+      const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+      root.dataset.theme = next;
+      updateThemeIcon();
+      try { localStorage.setItem('sidemem-theme', next); } catch (e) {}
+    }
+
+    // ---------- 中文输入法防误触回车绑定 ----------
+
     function bindEnterToSubmit(input, submit) {
       let composing = false;
 
-      input.addEventListener('compositionstart', () => {
-        composing = true;
-      });
-
+      input.addEventListener('compositionstart', () => { composing = true; });
       input.addEventListener('compositionend', () => {
-        // 不立即置 false：不同浏览器/输入法派发 compositionend 与 keydown
-        // 的先后顺序不一致，有些会在 compositionend 之后才发一次
-        // isComposing=false 的 Enter（正是用来选字的那个回车）。
-        // 推迟到下一个任务再解锁，两种顺序都能挡住误提交。
-        setTimeout(() => {
-          composing = false;
-        }, 0);
+        setTimeout(() => { composing = false; }, 0);
       });
 
       input.addEventListener('keydown', (event) => {
         if (event.key !== 'Enter') return;
-        // 组字中 / 浏览器标记正在组字 / Safari 兼容值，回车都属于选字。
-        if (composing || event.isComposing || event.keyCode === 229) {
-          return;
-        }
+        if (composing || event.isComposing || event.keyCode === 229) return;
+        if (input === qInput && state.selectedHit >= 0) return;
         event.preventDefault();
         submit();
       });
     }
 
+    // ---------- 事件绑定 ----------
+
+    document.querySelectorAll('[data-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => switchMode(btn.dataset.mode));
+    });
+
+    document.querySelectorAll('.sidebar-tab').forEach((btn) => {
+      btn.addEventListener('click', () => switchSidebarTab(btn.dataset.stab));
+    });
+
+    $('toggle-sidebar').addEventListener('click', () => {
+      if (window.innerWidth <= 840) {
+        const opening = !sidebar.classList.contains('mobile-open');
+        sidebar.classList.toggle('mobile-open', opening);
+        drawerBackdrop.classList.toggle('open', opening);
+      } else {
+        sidebar.classList.toggle('collapsed');
+      }
+    });
+
+    drawerBackdrop.addEventListener('click', closeMobileDrawer);
+    $('theme-toggle').addEventListener('click', toggleTheme);
+    $('open-help').addEventListener('click', () => helpModal.classList.add('open'));
+    $('close-help').addEventListener('click', () => helpModal.classList.remove('open'));
+    helpModal.addEventListener('click', (e) => {
+      if (e.target === helpModal) helpModal.classList.remove('open');
+    });
+
+    $('close-file-modal').addEventListener('click', closeFilePreview);
+    fileModal.addEventListener('click', (e) => {
+      if (e.target === fileModal) closeFilePreview();
+    });
+    openFileBtn.addEventListener('click', openPreviewInSystem);
+    copyFilePathBtn.addEventListener('click', async () => {
+      if (!previewPath) return;
+      const label = copyFilePathBtn.textContent;
+      try {
+        await navigator.clipboard.writeText(previewPath);
+        copyFilePathBtn.textContent = '已复制';
+      } catch (error) {
+        copyFilePathBtn.textContent = '复制失败';
+      }
+      setTimeout(() => { copyFilePathBtn.textContent = label; }, 1500);
+    });
+
+    // file:// 链接由本地服务中转；http(s) 链接保持浏览器默认行为。
+    document.addEventListener('click', (event) => {
+      const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
+      if (!anchor) return;
+      const href = anchor.getAttribute('href') || '';
+      if (!/^file:/i.test(href)) return;
+      event.preventDefault();
+      openFilePreview(filePathFromHref(href));
+    });
+
+    newAskBtn.addEventListener('click', resetAskView);
+    $('refresh-btn').addEventListener('click', () => {
+      loadHealth();
+      loadDocs();
+    });
+
+    aBtn.addEventListener('click', runAsk);
+    goBtn.addEventListener('click', runSearch);
+    docFilter.addEventListener('input', renderDocs);
+    qInput.addEventListener('input', () => { state.selectedHit = -1; });
+
+    sortToggle.addEventListener('click', () => {
+      state.sort = state.sort === 'name' ? 'chunks' : 'name';
+      sortToggle.textContent = state.sort === 'name' ? '按名称' : '按片段';
+      renderDocs();
+    });
+
+    $('limit-seg').addEventListener('click', (event) => {
+      const button = event.target.closest('button[data-limit]');
+      if (!button) return;
+      state.limit = Number(button.dataset.limit);
+      $('limit-seg').querySelectorAll('button').forEach((b) => {
+        b.setAttribute('aria-pressed', String(b === button));
+      });
+      if (qInput.value.trim()) runSearch();
+    });
+
+    document.addEventListener('keydown', (event) => {
+      const meta = event.metaKey || event.ctrlKey;
+      const inInput = ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName);
+
+      if (meta && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        switchMode('ask');
+        aqInput.focus();
+        aqInput.select();
+        return;
+      }
+
+      if (meta && event.key === 'Enter') {
+        event.preventDefault();
+        if (document.activeElement === aqInput) runAsk();
+        else if (document.activeElement === qInput) runSearch();
+        return;
+      }
+
+      if (!inInput && event.key === '/') {
+        event.preventDefault();
+        switchMode('search');
+        qInput.focus();
+        return;
+      }
+
+      if (!inInput && event.key === '?') {
+        event.preventDefault();
+        helpModal.classList.toggle('open');
+        return;
+      }
+
+      if (event.key === 'Escape') {
+        if (fileModal.classList.contains('open')) {
+          closeFilePreview();
+        } else if (helpModal.classList.contains('open')) {
+          helpModal.classList.remove('open');
+        } else if (inInput) {
+          document.activeElement.blur();
+        }
+        return;
+      }
+
+      if (document.activeElement === qInput && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+        if (!hitsBox.querySelector('.hit-card')) return;
+        event.preventDefault();
+        const next = event.key === 'ArrowDown'
+          ? (state.selectedHit < 0 ? 0 : state.selectedHit + 1)
+          : state.selectedHit - 1;
+        selectHit(next);
+        return;
+      }
+
+      if (document.activeElement === qInput && event.key === 'Enter' && state.selectedHit >= 0) {
+        event.preventDefault();
+        expandHit(state.selectedHit);
+      }
+    });
+
     bindEnterToSubmit(aqInput, runAsk);
     bindEnterToSubmit(qInput, runSearch);
 
+    // 初始化
+    updateThemeIcon();
+    loadHealth();
     loadDocs();
   </script>
 </body>

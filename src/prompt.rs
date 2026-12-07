@@ -12,7 +12,7 @@ pub const SYSTEM_PROMPT: &str = "你是企业知识问答助手，仅依据下�
 
 /// 把检索命中渲染成带编号、文件名的参考文档块。
 ///
-/// 编号与文件名是引用标记的来源，例如 `[doc_1《USAGE.md》]`。
+/// 编号与文件名是引用标记的来源，例如 `[doc_1 USAGE.md]`。
 pub fn format_reference_docs(hits: &[SearchHit]) -> String {
     hits.iter()
         .enumerate()
@@ -35,7 +35,7 @@ pub fn format_reference_docs(hits: &[SearchHit]) -> String {
                 _ => String::new(),
             };
 
-            let mut block = format!("[doc_{}《{}》]", index + 1, file_name);
+            let mut block = format!("[doc_{} {}]", index + 1, file_name);
             if line_info.is_empty() {
                 block.push_str(&format!("\n来源: {}\n", hit.path));
             } else {
@@ -51,16 +51,18 @@ pub fn format_reference_docs(hits: &[SearchHit]) -> String {
 /// 构造用户消息：结构化承载参考文档、问题与回答要求。
 pub fn build_user_prompt(query: &str, hits: &[SearchHit]) -> String {
     let reference_docs = format_reference_docs(hits);
-    format!(
+    let msg = format!(
         "【参考文档】\n{reference_docs}\n\n\
 【用户问题】\n{query}\n\n\
 【回答要求】\n\
-1. 回答必须以参考文档为依据，引用时标注编号与文件名，如 [doc_1《README.md》]；\n\
+1. 回答必须以参考文档为依据，引用时标注编号与文件名，并给出可点击的 markdown 文档超链接，例如 [doc_1 README.md](file:///Users/me/notes/README.md)：链接地址必须由该文档「来源:」行里的绝对路径加上 `file://` 前缀构成（共三个斜杠，若有 `:L10-L12` 这类行号后缀则去掉），不得编造、缩写或改写路径；\n\
 2. 若参考文档未覆盖问题，先明确说明“参考文档未包含该内容”，再谨慎补充通用知识，并与文档内容区分；\n\
 3. 先给出结论，再用条目化方式列出关键要点或步骤；\n\
 4. 全程使用中文，语言简洁，不臆造未经提及的事实。\n\n\
 【回答】"
-    )
+    );
+    println!("{}", msg);
+    msg
 }
 
 #[cfg(test)]
@@ -95,8 +97,8 @@ mod tests {
         ];
         let rendered = format_reference_docs(&hits);
 
-        assert!(rendered.contains("[doc_1《USAGE.md》]"));
-        assert!(rendered.contains("[doc_2《DESIGN.md》]"));
+        assert!(rendered.contains("[doc_1 USAGE.md]"));
+        assert!(rendered.contains("[doc_2 DESIGN.md]"));
         assert!(rendered.contains("/repo/docs/USAGE.md:L10-L12"));
         assert!(rendered.contains("/repo/docs/DESIGN.md:L42"));
         assert!(rendered.contains("先执行 add 命令"));
@@ -113,8 +115,26 @@ mod tests {
         assert!(prompt.contains("【回答要求】"));
         assert!(prompt.contains("【回答】"));
         assert!(prompt.contains("sidemem怎么用"));
-        assert!(prompt.contains("[doc_1《README.md》]"));
+        assert!(prompt.contains("[doc_1 README.md]"));
         assert!(prompt.contains("sidemem 是本地知识库"));
+    }
+
+    /// 链接示例必须是合法的三斜杠 `file:///` 路径，并要求取「来源:」里的真实路径。
+    ///
+    /// 旧示例写成 `file://User/...`，模型会照抄，点击时前端得到 `/User/...`，
+    /// 服务端报「could not access /User/...: No such file or directory」。
+    #[test]
+    fn user_prompt_demonstrates_a_valid_file_link() {
+        let hits = vec![hit("/repo/README.md", "内容", 1, 3)];
+        let prompt = build_user_prompt("问题", &hits);
+
+        assert!(prompt.contains("file:///Users/me/notes/README.md"));
+        assert!(prompt.contains("来源"));
+        assert!(prompt.contains("三个斜杠"));
+        assert!(
+            !prompt.contains("file://User/"),
+            "不得再出现少斜杠的示例：{prompt}"
+        );
     }
 
     #[test]
@@ -123,7 +143,7 @@ mod tests {
         search_hit.chunk_metadata = serde_json::json!({});
         let rendered = format_reference_docs(&[search_hit]);
 
-        assert!(rendered.contains("[doc_1《notes.md》]"));
+        assert!(rendered.contains("[doc_1 notes.md]"));
         assert!(rendered.contains("来源: /repo/notes.md\n"));
         assert!(!rendered.contains("L0"));
     }

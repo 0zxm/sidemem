@@ -10,8 +10,12 @@ use axum::{
     },
     routing::{get, post},
 };
-use std::convert::Infallible;
+use std::{
+    convert::Infallible,
+    path::{Path, PathBuf},
+};
 
+use anyhow::{Context, bail};
 use futures_util::stream;
 use serde::{Deserialize, Serialize};
 use tower_http::trace::TraceLayer;
@@ -21,12 +25,17 @@ use super::{index_html, state::AppState};
 const DEFAULT_LIMIT: usize = 5;
 const MAX_LIMIT: usize = 100;
 
+/// 单个文件预览的上限。超过后不读入内存，提示用户改用默认程序打开。
+const MAX_PREVIEW_BYTES: u64 = 5 * 1024 * 1024;
+
 pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/", get(index))
         .route("/statics/{*path}", get(serve_static))
         .route("/api/health", get(health))
         .route("/api/docs", get(list_documents))
+        .route("/api/file", get(document_content))
+        .route("/api/open", post(open_document))
         .route("/api/search", get(search))
         .route("/api/ask", post(ask))
         .with_state(state)
@@ -477,6 +486,163 @@ async fn list_documents(State(state): State<AppState>) -> Result<Json<DocumentLi
 }
 
 #[derive(Deserialize)]
+struct FileParams {
+    path: String,
+}
+
+#[derive(Serialize)]
+struct FileView {
+    path: String,
+    extension: Option<String>,
+    content: String,
+}
+
+#[derive(Deserialize)]
+struct OpenRequest {
+    path: String,
+}
+
+#[derive(Serialize)]
+struct OpenResult {
+    opened: bool,
+}
+
+/// 读取一篇**已索引**文档的完整内容，供前端弹层预览。
+///
+/// 浏览器不允许 http 页面直接跳转 `file://`，所以把「打开本地文件」收敛成
+/// 只读接口：只放行索引里保存过的绝对路径，且不读取超大文件。
+async fn document_content(
+    State(state): State<AppState>,
+    Query(params): Query<FileParams>,
+) -> Result<Json<FileView>, AppError> {
+    let requested = normalize_requested_path(&params.path)?;
+    ensure_indexed(&state, &requested).await?;
+
+    let metadata = std::fs::metadata(&requested)
+        .with_context(|| format!("could not read {}", requested.display()))
+        .map_err(AppError::from)?;
+    if metadata.len() > MAX_PREVIEW_BYTES {
+        return Err(AppError::bad_request(format!(
+            "{} is {} bytes, larger than the {MAX_PREVIEW_BYTES}-byte preview limit; open it with the default application instead",
+            requested.display(),
+            metadata.len()
+        )));
+    }
+
+    let view = run_blocking(move || -> anyhow::Result<FileView> {
+        Ok(FileView {
+            content: std::fs::read_to_string(&requested)
+                .with_context(|| format!("could not read {}", requested.display()))?,
+            extension: requested
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .map(str::to_owned),
+            path: requested.to_string_lossy().into_owned(),
+        })
+    })
+    .await?;
+
+    Ok(Json(view))
+}
+
+/// 用系统默认程序打开一篇**已索引**文档。
+///
+/// 只把索引里出现过的绝对路径交给系统，不拼接 shell 命令。接口用 POST +
+/// JSON 请求体：跨站表单只能发出简单请求，无法直接命中这里。
+async fn open_document(
+    State(state): State<AppState>,
+    Json(body): Json<OpenRequest>,
+) -> Result<Json<OpenResult>, AppError> {
+    let requested = normalize_requested_path(&body.path)?;
+    ensure_indexed(&state, &requested).await?;
+
+    run_blocking(move || open_with_system(&requested)).await?;
+    Ok(Json(OpenResult { opened: true }))
+}
+
+/// 校验并规范化前端传来的路径。
+///
+/// 必须是绝对路径、必须真实存在、必须是普通文件；返回 canonicalize 后的路径，
+/// 与索引里保存的路径形式一致。
+fn normalize_requested_path(raw: &str) -> Result<PathBuf, AppError> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Err(AppError::bad_request("`path` must not be empty"));
+    }
+
+    let path = Path::new(raw);
+    if !path.is_absolute() {
+        return Err(AppError::bad_request(format!(
+            "`path` must be an absolute path, got {raw:?}"
+        )));
+    }
+
+    let canonical = path.canonicalize().map_err(|error| {
+        AppError::bad_request(format!("could not access {}: {error}", path.display()))
+    })?;
+    if !canonical.is_file() {
+        return Err(AppError::bad_request(format!(
+            "{} is not a file",
+            canonical.display()
+        )));
+    }
+    Ok(canonical)
+}
+
+/// 确认路径在索引中；不在索引里就拒绝，避免任意文件读取。
+async fn ensure_indexed(state: &AppState, path: &Path) -> Result<(), AppError> {
+    let state = state.clone();
+    let requested = path.to_path_buf();
+    let display = path.display().to_string();
+    let indexed =
+        run_blocking(move || state.with_database(|database| database.has_document(&requested)))
+            .await?;
+    if !indexed {
+        return Err(AppError::bad_request(format!(
+            "file is not indexed: {display}"
+        )));
+    }
+    Ok(())
+}
+
+/// 交给系统默认程序打开。
+///
+/// `Command::arg` 直接传路径参数，不经过 shell，文件名里的空格/引号不会造成注入。
+fn open_with_system(path: &Path) -> anyhow::Result<()> {
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = std::process::Command::new("open");
+        command.arg(path);
+        command
+    };
+
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = std::process::Command::new("cmd");
+        command.args(["/C", "start", ""]).arg(path);
+        command
+    };
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(path);
+        command
+    };
+
+    let status = command.status().with_context(|| {
+        format!(
+            "could not launch the default application for {}",
+            path.display()
+        )
+    })?;
+    if !status.success() {
+        bail!("default application exited with {status}");
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
 struct SearchParams {
     q: String,
     limit: Option<usize>,
@@ -916,5 +1082,92 @@ mod tests {
             .unwrap();
         let parsed: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(parsed["message"], "internal server error");
+    }
+
+    /// 相对路径不接受：预览/打开接口只认索引里保存的绝对路径。
+    #[test]
+    fn relative_paths_are_rejected_before_touching_the_filesystem() {
+        let error = normalize_requested_path("notes/readme.md").unwrap_err();
+        assert!(matches!(error, AppError::BadRequest(message) if message.contains("absolute")));
+    }
+
+    /// 空路径是明确的 400，而不是读到当前目录。
+    #[test]
+    fn blank_paths_are_rejected() {
+        let error = normalize_requested_path("   ").unwrap_err();
+        assert!(matches!(error, AppError::BadRequest(message) if message.contains("empty")));
+    }
+
+    /// 不存在的路径不能被当作可预览文件。
+    #[test]
+    fn missing_files_are_rejected() {
+        let error = normalize_requested_path("/definitely/not/here.md").unwrap_err();
+        assert!(
+            matches!(error, AppError::BadRequest(message) if message.contains("could not access"))
+        );
+    }
+
+    /// 目录也必须拒绝，否则等于给了遍历目录的入口。
+    #[test]
+    fn directories_are_rejected() {
+        let directory = tempfile::tempdir().unwrap();
+        let raw = directory.path().to_str().unwrap();
+        let error = normalize_requested_path(raw).unwrap_err();
+        assert!(matches!(error, AppError::BadRequest(message) if message.contains("not a file")));
+    }
+
+    /// 正常文件返回 canonicalize 后的绝对路径，与索引里的路径形式一致。
+    #[test]
+    fn existing_files_are_canonicalized() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("note.md");
+        std::fs::write(&path, "# note").unwrap();
+
+        let normalized = normalize_requested_path(path.to_str().unwrap()).unwrap();
+        assert!(normalized.is_absolute());
+        assert_eq!(normalized, path.canonicalize().unwrap());
+    }
+
+    /// `open_with_system` 应把路径作为**单个参数**交给系统命令，不拼 shell。
+    ///
+    /// 用临时目录里的假 `open`/`xdg-open` 脚本记录收到的参数：既执行了真实调用
+    /// 路径，又不会在桌面上弹应用。含空格的文件名同时验证了参数没有被拆分。
+    #[cfg(unix)]
+    #[test]
+    fn open_with_system_passes_the_path_as_one_argument() {
+        use std::os::unix::fs::PermissionsExt;
+
+        static PATH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = PATH_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        #[cfg(target_os = "macos")]
+        let command_name = "open";
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let command_name = "xdg-open";
+
+        let directory = tempfile::tempdir().unwrap();
+        let script = directory.path().join(command_name);
+        let log = directory.path().join("args.txt");
+        std::fs::write(
+            &script,
+            format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"{}\"\n", log.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let target = directory.path().join("带 空格.md");
+        std::fs::write(&target, "# note").unwrap();
+
+        let original_path = std::env::var_os("PATH").unwrap_or_default();
+        // SAFETY: 本进程内只有该测试修改 PATH，且已持有互斥锁。
+        unsafe { std::env::set_var("PATH", directory.path()) };
+        let result = open_with_system(&target);
+        unsafe { std::env::set_var("PATH", original_path) };
+
+        result.unwrap();
+        let recorded = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(recorded.trim_end(), target.to_str().unwrap());
     }
 }

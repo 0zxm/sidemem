@@ -451,7 +451,11 @@ RUST_LOG=sidemem=debug,tower_http=debug sidemem web   # 更详细（含 TraceLay
 | `GET` | `/api/health` | 健康检查 |
 | `GET` | `/api/docs` | 已索引文档列表 |
 | `GET` | `/api/search?q=<查询>&limit=<1..=100>` | 混合检索；默认返回截断预览，`full=1` 返回完整片段 |
+| `GET` | `/api/file?path=<绝对路径>` | 读取一篇已索引文档的完整内容，供页面内预览；超过 5 MiB 拒绝 |
+| `POST` | `/api/open` | 用系统默认程序打开一篇已索引文档，请求体 `{"path":"..."}` |
 | `POST` | `/api/ask` | 流式问答（SSE），请求体 `{"q":"...","limit":5}` |
+
+AI 回答里的 `file://` 链接由页面拦截，不交给浏览器直接跳转——浏览器禁止 http 页面访问 `file://`，此前点击没有任何反应。点击后调用 `/api/file` 在弹层里渲染原文，「用默认程序打开」再调用 `/api/open`。两个接口都只放行索引里出现过的绝对路径，不接受目录、未索引文件或相对路径，预览也拒绝超过 5 MiB 的文件。
 
 `/api/ask` 返回 `text/event-stream`，事件序列为：
 
