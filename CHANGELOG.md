@@ -25,6 +25,7 @@
 - AI 回答里的 `file://` 引用链接改为应用内预览：浏览器禁止 http 页面跳转 `file://`，此前点击毫无反应；现在点击调用新增的 `GET /api/file` 在弹层里渲染 Markdown，并提供「复制路径」与「用默认程序打开」（`POST /api/open`）。两个接口都只放行索引里出现过的绝对路径，并拒绝目录与超过 5 MiB 的文件。
 - 索引过程增加进度反馈：扫描与索引两阶段显示「已完成/总数 + 当前文件」，写入 stderr 且 stdout 保持干净（供 agent 解析）；stderr 非终端时自动降级为每 20 项一行纯文本。
 - 混合检索：`sqlite-vec` 向量召回 + SQLite FTS5 全文召回，按 RRF（Reciprocal Rank Fusion）融合排序。
+- `sidemem search --json`：以 JSON 数组输出检索结果（路径、行号、原文、`distance`、`score`），便于脚本评测与外部集成。
 - 中文全文检索：引入纯 Rust 分词器 `jieba-rs`，主词典压缩内嵌进二进制（不依赖外部文件），写入与查询两侧统一分词，修复中文关键词在 FTS 一路命中 0 的问题。
 - chunk 级元数据：`start_line`、`end_line`、`chunk_index`、`token_count`、`char_count`、Markdown 标题。
 - 文档级 JSON 元数据：文件名、扩展名、文件大小、来源类型。

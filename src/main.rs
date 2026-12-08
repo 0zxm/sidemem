@@ -72,6 +72,9 @@ enum Command {
         // 下面的写法为clap包引入的宏， #[arg(short = 'k', long, default_value_t = 5)]，表示该参数可以通过命令行选项 -k 或 --limit 来指定，默认值为 5
         #[arg(short = 'k', long, default_value_t = 5)]
         limit: usize,
+        /// 以 JSON 输出结果，便于脚本评测与外部集成。
+        #[arg(long)]
+        json: bool,
     },
     /// Retrieve relevant chunks and answer with the configured chat model.
     Ask {
@@ -140,11 +143,19 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
-        Command::Search { query, limit } => {
+        Command::Search {
+            query,
+            limit,
+            json,
+        } => {
             validate_limit(limit)?;
             let client = OpenAi::from_config(&config)?;
             let hits = search(&db, &client, &query, limit)?;
-            print_hits(&hits);
+            if json {
+                println!("{}", serde_json::to_string(&hits)?);
+            } else {
+                print_hits(&hits);
+            }
             Ok(())
         }
         Command::Web { host, port } => web::serve(config, db, host, port),
