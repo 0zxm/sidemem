@@ -115,7 +115,7 @@ MCP Server 配置示例（供宿主需要时提供）：
 ### 4.2 标准 CLI 命令速查
 
 ```bash
-# 1. 索引单个文件或递归索引整个知识库目录（自动遵循 .gitignore，支持 .md 与 .txt）
+# 1. 索引单个文件或递归索引整个知识库目录（自动遵循 .gitignore，支持 .md / .txt / .pdf / .docx / .doc）
 sidemem add ~/.sidemem/vault --db ~/.sidemem/life.db
 
 # 2. 混合检索（向量 + FTS5 全文 + RRF 融合，-k 范围 1..=100，默认 5）
@@ -223,7 +223,10 @@ sidemem add ~/.sidemem/vault --prune --db ~/.sidemem/life.db
 | `LLM_API_KEY is required for ask operations` | 未配置 LLM 凭证 | 改用 `search` 自行作答，或配置 `LLM_API_KEY` |
 | `database uses <model>, not <model>; use a fresh database to change models` | 库已绑定首次使用的 Embedding 模型 | 换新的 `--db` 文件重新索引，不要混用模型写同一个库 |
 | `database uses <n>-dimension vectors, but received <m>` | 向量维度与库不一致 | 同上，换新库；或把模型改回原模型 |
-| `only .md and .txt files are supported` / `path is neither a file nor a directory` | `add` 传入了不支持的路径 | 只索引 `.md` / `.txt`（扩展名大小写不敏感） |
+| `unsupported file type: <path>; supported: ...` / `path is neither a file nor a directory` | `add` 传入了不支持的路径 | 只索引 `.md` / `.txt` / `.pdf` / `.docx` / `.doc`（扩展名大小写不敏感） |
+| `could not extract text from <path> (<format>)` | PDF / Word 解析失败：文件损坏、加密，或扩展名与实际格式不符 | 让用户确认文件能否正常打开；扩展名不符时改名后重试 |
+| `no extractable text (likely a scanned or blank document; OCR is not supported)` | 扫描件没有文本层 | sidemem 不做 OCR；请用户提供可复制文字的版本 |
+| 检索结果来源带 `(extracted text)` 后缀 | 命中来自 PDF / Word，行号指向**抽取出的文本** | 不要拿这个行号去 `read` 源文件（会读到二进制）；如需原文上下文，请用户直接打开该文件 |
 | `result limit must be between 1 and 100` | `-k` 越界 | 调整到 1..=100 |
 | 检索结果里有**已不存在的文件** | 磁盘上被删/改名，但索引未清 | 跑 `sidemem prune <目录>`（或 `sidemem add <目录> --prune`） |
 | `add` 后文件被跳过 | 内容哈希与库中一致 | 正常增量优化；确需重建时 `remove` 后再 `add` |

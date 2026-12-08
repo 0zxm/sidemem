@@ -1,6 +1,6 @@
 # sidemem
 
-`sidemem` is a lightweight local knowledge base for people and AI agents. It stores Markdown/text documents and their vectors in one SQLite database file, then exposes simple CLI workflows for indexing, searching, and RAG questions.
+`sidemem` is a lightweight local knowledge base for people and AI agents. It stores Markdown/text documents (plus PDF and Word files, extracted to text) and their vectors in one SQLite database file, then exposes simple CLI workflows for indexing, searching, and RAG questions.
 
 ## Requirements
 
@@ -82,7 +82,7 @@ Values can also be injected or overridden via environment variables or CLI flags
 Full command reference: [`docs/USAGE.md`](docs/USAGE.md). Configuration details: [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md).
 
 ```sh
-sidemem add ./docs             # recursively index .md and .txt files
+sidemem add ./docs             # recursively index .md, .txt, .pdf, .docx and .doc files
 sidemem add ./README.md        # index or update one file
 sidemem list
 sidemem search "how do retries work?" --limit 5
@@ -95,9 +95,11 @@ sidemem prune                  # drop indexes whose source files are gone
 
 `add` skips files whose content has not changed. Changed files are split into overlapping chunks and embedded through the configured embedding API. `search` and `ask` embed the query with the same embedding model. Document chunks and queries are sent to the configured embedding API; point `EMBEDDING_BASE_URL` at a local compatible service if you do not want them sent to a hosted provider. Only `ask` calls the configured LLM (`LLM_BASE_URL` / `LLM_MODEL`), so embedding and answer generation can use different providers and keys. A database is tied to its first embedding model; use a fresh database to switch models.
 
+PDF, DOCX and DOC files are extracted to plain text first, then go through exactly the same chunking and retrieval pipeline. Extraction is pure Rust and needs no external tools; scanned documents without a text layer are reported as skipped (no OCR). Extraction is behind Cargo features (`pdf`, `docx`, `doc`), so `cargo build --release --no-default-features` gives you a text-only binary. See [`docs/USAGE.md`](docs/USAGE.md) for details and limits.
+
 ## Current MVP scope
 
-- Markdown and plain-text files; recursive directory indexing
+- Markdown, plain-text, PDF, DOCX and DOC files; recursive directory indexing
 - Single-file SQLite database with the bundled `sqlite-vec` extension
 - OpenAI-compatible `/embeddings` and `/chat/completions` endpoints
 - CLI document management, vector search, and RAG question answering

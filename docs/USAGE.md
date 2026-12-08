@@ -33,6 +33,24 @@ cargo build --release
 
 将二进制放到任意目录后，`config.toml` 与 `sidemem.db` 默认都会放在该二进制同级目录（便携式设计）。
 
+### 可选特性：按需裁剪文档抽取能力
+
+PDF / Word 抽取按格式拆成 Cargo feature，默认全开：
+
+| 特性 | 作用 | 依赖增量 |
+| --- | --- | --- |
+| `pdf` | 支持 `.pdf` | 约 60 个 crate、+1.3 MB |
+| `docx` | 支持 `.docx` | 约 20 个 crate、+0.7 MB |
+| `doc` | 支持 `.doc`（Word 97-2003） | 约 6 个 crate、+0.3 MB |
+
+只想要纯文本知识库时，可以关掉全部抽取能力，得到与历史版本相当的最小二进制：
+
+```sh
+cargo build --release --no-default-features
+```
+
+关闭后 `add` 遇到对应格式会明确报「support is not compiled in」，不会静默跳过。
+
 ## 命令总览
 
 | 命令 | 作用 | 是否需要 Embedding API | 是否需要 LLM API |
@@ -108,13 +126,46 @@ sidemem add <PATH>
 
 ### 行为说明
 
-- 支持的文件类型：`.md` 与 `.txt`，扩展名大小写不敏感（`notes.MD` 也可）。
+- 支持的文件类型：`.md`、`.txt`、`.pdf`、`.docx`、`.doc`，扩展名大小写不敏感（`notes.MD`、`REPORT.PDF` 也可）。
 - 传入目录时会递归扫描；使用 `ignore` 规则，自动遵循 `.gitignore` 与 Git 排除配置，避免索引 `target/`、`node_modules/` 等无关文件。
 - 扫描结果按路径排序，处理顺序稳定。
-- 每个文件先计算内容 SHA-256。若数据库中的哈希一致，直接跳过，不重复调用 Embedding API。
+- 每个文件先计算**原始字节**的 SHA-256。若数据库中的哈希一致，直接跳过，不重复调用 Embedding API，**也不会重新抽取**。
 - 内容变化的文件会重新切分并重建该文档的全部 chunk 与向量，旧数据在同一事务内清理。
-- 目录下没有可索引文件时输出 `No .md or .txt files found.` 并正常退出。
-- 结束时输出汇总，例如 `3 indexed, 2 unchanged.`。
+- 目录下没有可索引文件时输出 `No supported files found.` 并正常退出。
+- 结束时输出汇总，例如 `3 indexed, 2 unchanged.`；出现跳过或失败时追加 `K skipped.` / `F failed.`。
+
+#### PDF 与 Word 支持
+
+`.pdf` / `.docx` / `.doc` 会先被抽取成纯文本，再走与 Markdown 完全相同的「切块 → Embedding → 检索」流程，因此检索、问答、Web 控制台对格式没有感知。
+
+- **`.docx`**：读取 `word/document.xml`，保留标题层级（还原成 `#` 标题）、段落换行与表格行（单元格以 ` | ` 分隔）；跳过 `mc:Fallback` 重复内容、域代码与修订删除内容。
+- **`.doc`**：Word 97-2003 二进制格式，只取扁平文本，不还原标题结构。
+- **`.pdf`**：按字体与 CMap 映射还原文本；抽取结果会清理控制字符（含 NUL）并做字符归一化，中文全角标点原样保留。归一化包含两类：
+  - **CJK 部首 → 统一表意文字**：PDF 里常出现部首字符（康熙部首 `⾕`、CJK 部首补充 `⻛`）。前者 NFKC 能还原，后者没有兼容分解、NFKC 原样返回，必须查表。实测一份真实中文 PDF 有 18 处 `⻛` / `⺠`，不还原时「风控」「民」在 FTS5 一路命中为 0。映射表来自 Unicode 官方 `EquivalentUnifiedIdeograph.txt`（18.0.0，328 条，约 2 KB）。
+  - **全角字母数字与表意空格 → 半角**，以及康熙部首的 NFKC 兜底。
+- **不支持**：OCR（扫描件没有文本层，只会被跳过并提示）、加密 PDF、`.xlsx` / `.pptx` / `.rtf` / `.odt`。
+
+#### 抽取失败与跳过的处理
+
+批量索引时，单个文件的问题不会打断其余文件：
+
+| 情况 | 目录模式（`add <目录>`） | 单文件模式（`add <文件>`） |
+| --- | --- | --- |
+| 解析失败（文件损坏、加密、格式不符） | 记为 `failed`，继续索引其余文件 | 直接报错，退出码 1 |
+| 没有可用文本（扫描件、空白页） | 记为 `skipped`，继续索引其余文件 | 直接报错，退出码 1 |
+| 文件超过 64 MiB 抽取上限 | 记为 `skipped` | 直接报错，退出码 1 |
+
+跳过与失败的原因逐条写到 **stderr**（`Skipped <path>: <原因>` / `Failed <path>: <原因>`），汇总行里带计数；`stdout` 仍只保留结果，便于 agent 解析。目录模式即使有文件失败，退出码仍为 `0`——失败已在 stderr 与汇总中可见。
+
+#### 检索结果里的「抽取文本」标记
+
+PDF / Word 的行号指向**抽取出的文本**，不是源文件里的真实行。因此命中这类文档时，来源标注会多一个 `(extracted text)` 后缀（Web 控制台显示为「抽取文本」标签）：
+
+```text
+1. /repo/docs/report.pdf:L2-L4 (extracted text) (distance 0.2137, score 0.03125)
+```
+
+不要拿这个行号去 `read` 源文件——你会读到二进制内容。
 
 ### 示例
 
@@ -599,9 +650,14 @@ sidemem ask "项目 A 的架构" --db ./a.db
 | --- | --- |
 | `EMBEDDING_API_KEY is required for indexing and search` | 未配置 Embedding Key，设置 `EMBEDDING_API_KEY` 或 `config.toml` |
 | `LLM_API_KEY is required for ask operations` | 未配置 LLM Key，设置 `LLM_API_KEY` 或 `config.toml` |
-| `only .md and .txt files are supported: <path>` | `add` 传入了不支持的文件类型 |
+| `only .md and .txt files are supported: <path>` | （旧版本文案）`add` 传入了不支持的文件类型 |
+| `unsupported file type: <path>; supported: .md, .txt, .pdf, .docx, .doc` | `add` 传入了不支持的文件类型 |
 | `path is neither a file nor a directory: <path>` | 传入路径既不是普通文件也不是目录 |
 | `could not access <path>` | 路径不存在或不可读 |
+| `could not extract text from <path> (<format>)` | 二进制文档解析失败：文件损坏、加密，或扩展名与实际格式不符（例如把 `.docx` 存成 `.doc`） |
+| `no extractable text (likely a scanned or blank document; OCR is not supported)` | 扫描件或空白文档，没有文本层；sidemem 不做 OCR |
+| `file is larger than the 64 MiB extraction limit` | 单个二进制文档超过抽取体积上限（抽取峰值内存约为文件大小的 40 倍） |
+| `<format> support is not compiled in` | 构建时关掉了对应 feature（`--no-default-features`） |
 | `result limit must be between 1 and 100` | `-k` 越界 |
 | `database uses <model>, not <model>; use a fresh database to change models` | 使用了与库内不同的嵌入模型 |
 | `database uses <n>-dimension vectors, but received <m>` | 嵌入向量维度与库不一致 |

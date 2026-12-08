@@ -6,6 +6,15 @@
 
 ### Added
 
+- **支持 PDF / DOCX / DOC 文档**：`sidemem add`（含目录递归、MCP `sidemem_add`）现在接受 `.pdf`、`.docx`、`.doc`，先抽取成纯文本，再走与 Markdown 完全相同的「切块 → Embedding → 检索」流程。抽取为纯 Rust 实现，不依赖 LibreOffice / antiword / poppler 等外部程序。
+  - 选型：PDF 用 `pdf-extract`（中文 PDF 普遍是 CID 字体 + CMap 映射，需要 `adobe-cmap-parser`）；DOCX 自写 `zip` + `roxmltree`（实测比通用 Word 库快一个量级、少 13 个依赖，保留标题层级与表格行）；`.doc` 用 `rwml` 并关闭其默认特性（只多 6 个依赖、约 0.3 MB）。
+  - 按格式拆成 Cargo feature（`pdf` / `docx` / `doc`，默认全开）；`cargo build --release --no-default-features` 可得到只支持纯文本的最小二进制。
+  - 抽取文本统一后处理：清理控制字符（含 NUL，实测真实 PDF 输出里出现过，会污染 SQLite TEXT 与 FTS5）、压缩空行、还原全角字母数字与表意空格。中文全角标点刻意保持原样，不做整串 NFKC。
+  - 新增 `src/radicals.rs`：CJK 部首 → 统一表意文字的映射表（Unicode 官方 `EquivalentUnifiedIdeograph.txt` 18.0.0，U+2E80–U+2FDF 共 328 条，约 2 KB）。康熙部首（`⾕`）NFKC 能还原，但 **CJK 部首补充（`⻛`）没有兼容分解**，只能查表；实测一份真实中文 PDF 有 18 处 `⻛` / `⺠`，还原前「风控」在 FTS5 命中 0，还原后命中 3 个 chunk。
+  - 文档元数据新增 `format` 字段；抽取文档的 `source_type` 为 `extracted_document`，检索结果的来源标注会附带 `(extracted text)`（Web 控制台显示「抽取文本」标签），提示行号指向抽取文本而非源文件。
+  - 不支持 OCR：扫描件与空白文档会被识别为「无可抽取文本」并跳过；加密 PDF、`.xlsx` / `.pptx` / `.rtf` / `.odt` 仍不支持。
+- 批量索引的错误隔离：目录模式下单个文件解析失败或没有可用文本时，记入 `failed` / `skipped` 并继续索引其余文件，原因逐条写到 stderr，汇总行追加 `K skipped.` / `F failed.`（退出码仍为 0）。单文件模式仍然直接报错。
+- 单个二进制文档超过 64 MiB 时跳过（抽取峰值内存实测约为文件大小的 40 倍）。
 - `sidemem web` 子命令：在同一可执行文件内启动本地 Web 控制台。提供文档列表、混合检索与 RAG 问答，默认只监听 `127.0.0.1:7788`。
 - Web 问答改为 SSE 流式返回，前端逐段渲染形成打字机效果；`sources` 事件先于回答推送。
 - 新增 `build.rs`：构建后自动把 `statics/` 拷贝到 `target/<profile>/statics/`，构建产物目录即可直接分发；内容未变时跳过拷贝。
@@ -40,6 +49,10 @@
 
 ### Changed
 
+- 内容哈希改为基于**原始字节**（此前是「UTF-8 解码后的文本」）。对合法 UTF-8 的文本文件两者逐字节相同，**存量库不会因此全量重索引**；对 PDF / Word 来说，未变化的文件连抽取都不用做，直接跳过。
+- `cl100k_base()` 改为 `OnceLock` 全局复用：此前每索引一个文件就重新构造一次 BPE 合并表，实测约 29 ms/次，1000 个文件白烧近 30 秒——比抽取 PDF 本身还贵。
+- 不受支持的扩展名错误文案由 `only .md and .txt files are supported: <path>` 改为 `unsupported file type: <path>; supported: .md, .txt, .pdf, .docx, .doc`，扩展名清单与识别逻辑同源生成，不会再漂移。
+- 目录内没有可索引文件时的提示由 `No .md or .txt files found.` 改为 `No supported files found.`（CLI 与 MCP 同步）。
 - 检索管线收敛到 `src/search.rs`：CLI、MCP 与 Web 不再各自维护「校验模型 → 编码查询 → 混合检索」和结果渲染。Web 端因为要把编码请求放在数据库锁外，按共享模块暴露的 `validate_model` / `retrieve` 两步调用，检索语义与另外两个入口完全一致。
 - 流式回答的回调改为返回 `bool`：调用方返回 `false` 即中止。Web 前端断开时，服务端据此立即停止读取上游流，避免继续为无人接收的回答消耗模型 token。
 - `send_with_retry` 区分幂等与有副作用的请求：Embedding 在任意传输错误下重试，Chat 只在连接未建立时重试。此前两者都会在连接中断/读超时后重发，Chat 可能让上游重复生成并重复计费。429 与 5xx 的重试行为不变。
