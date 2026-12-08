@@ -37,6 +37,7 @@
 
 ### Fixed
 
+- Web 预览 PDF / Word 文档时返回 500 `stream did not contain valid UTF-8`：`/api/file` 此前把所有文件按 UTF-8 读入，而这类文件是二进制。现在抽取型文档改为重新抽取为文本再返回；确实无法预览时返回 400 并说明原因（如扫描件无文本层），不再报内部错误。
 - Web 控制台的「展开全文」按钮此前 100% 失败：前端请求 `full=1`，而后端把该参数声明为 `Option<bool>`，axum 只接受 `true`/`false`，请求在反序列化阶段就被 400 拒绝。现在后端接受 `1/0`、`true/false`、`yes/no`、`on/off`（`?full=` 视为 `true`），非法值返回带字段名的 400。
 - Web 端错误归类不再靠匹配错误文案。此前用 `text.contains("API")` 判断「是否为上游故障」，导致本地缺少 `EMBEDDING_API_KEY` / `LLM_API_KEY` 被误报成 502 且正文被替换为 "internal server error"。现在 `openai` 模块用 `UpstreamError` / `MissingConfig` 两个错误类型标记来源：远端故障 → 502 并回显远端原因，缺少配置 → 503 `not_configured` 并提示需要补哪个 Key，其余本地故障 → 500 且不泄露细节。
 - Web 端检索不再在持有数据库锁时发起 Embedding 网络请求：此前一次慢检索会把 `/api/docs` 等其他请求一起堵在锁上，最长可达 HTTP 超时时间。现在锁只覆盖 `validate_embedding_model` 与 `search_hybrid`，编码查询在锁外完成。

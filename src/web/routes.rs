@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use tower_http::trace::TraceLayer;
 
 use super::{index_html, state::AppState};
+use crate::extract::{self, Extracted, Format};
 
 const DEFAULT_LIMIT: usize = 5;
 const MAX_LIMIT: usize = 100;
@@ -220,6 +221,68 @@ mod router_tests {
                 .unwrap_or_default()
                 .contains("Failed to deserialize query string"),
             "应保留原始错误信息，实际: {parsed}"
+        );
+    }
+
+    /// 已索引的 docx 通过 `/api/file` 预览时应返回抽取文本，而不是 500。
+    ///
+    /// 回归自线上故障：`.docx` 被当成 UTF-8 文本读取，
+    /// `stream did not contain valid UTF-8` 让预览接口直接 500。
+    #[cfg(feature = "docx")]
+    #[tokio::test]
+    async fn docx_document_content_is_previewed_as_text() {
+        use crate::chunking::Chunk;
+        use axum::body::to_bytes;
+
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/basic.docx")
+            .canonicalize()
+            .unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&directory.path().join("t.db")).unwrap();
+        db.upsert_document(
+            &fixture,
+            "hash",
+            &serde_json::json!({ "source_type": crate::extract::SOURCE_TYPE_EXTRACTED }),
+            &[Chunk::new("placeholder", 0, 1, 1)],
+            &[vec![1.0, 0.0]],
+            "test-model",
+        )
+        .unwrap();
+
+        let config = AppConfig {
+            binary_dir: directory.path().to_path_buf(),
+            config_path: directory.path().join("config.toml"),
+            db_path: directory.path().join("t.db"),
+            embedding_api_key: None,
+            embedding_base_url: String::new(),
+            embedding_model: String::new(),
+            embedding_dimensions: None,
+            llm_api_key: None,
+            llm_base_url: String::new(),
+            llm_model: String::new(),
+            chunk_tokens: 400,
+            max_chunk_tokens: 500,
+            overlap_tokens: 60,
+        };
+        let state = AppState::new(config, db, directory.path().to_path_buf());
+        let router = build_router(state);
+
+        let request = axum::http::Request::builder()
+            .uri(format!("/api/file?path={}", fixture.to_str().unwrap()))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let response = router.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let parsed: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(
+            parsed["content"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("第一段：这是中文测试"),
+            "{parsed}"
         );
     }
 
@@ -529,20 +592,48 @@ async fn document_content(
         )));
     }
 
-    let view = run_blocking(move || -> anyhow::Result<FileView> {
-        Ok(FileView {
-            content: std::fs::read_to_string(&requested)
-                .with_context(|| format!("could not read {}", requested.display()))?,
+    let view = run_blocking(move || -> anyhow::Result<Result<FileView, String>> {
+        let content = match read_preview_content(&requested)? {
+            Ok(content) => content,
+            Err(message) => return Ok(Err(message)),
+        };
+        Ok(Ok(FileView {
+            content,
             extension: requested
                 .extension()
                 .and_then(|extension| extension.to_str())
                 .map(str::to_owned),
             path: requested.to_string_lossy().into_owned(),
-        })
+        }))
     })
     .await?;
+    let view = view.map_err(AppError::bad_request)?;
 
     Ok(Json(view))
+}
+
+/// 读取预览内容。
+///
+/// 抽取格式（PDF/Word）必须重新抽取成文本：索引里保存的行号指向抽取文本，
+/// 直接按 UTF-8 读原始字节既会失败（`.docx` 本质是 ZIP），也无法与行号对应。
+/// 返回 `Ok(Err(message))` 表示文件可读但不适合预览，调用方应作为 4xx 返回。
+fn read_preview_content(path: &Path) -> anyhow::Result<Result<String, String>> {
+    let raw = std::fs::read(path).with_context(|| format!("could not read {}", path.display()))?;
+    let Some(format) = Format::from_path(path) else {
+        return Ok(Err(format!(
+            "unsupported file type for preview: {}",
+            path.display()
+        )));
+    };
+
+    if format.is_extracted() {
+        return Ok(match extract::extract(path, format, &raw)? {
+            Extracted::Text(text) => Ok(text),
+            Extracted::NoText { reason } => Err(format!("{}: {reason}", path.display())),
+        });
+    }
+
+    Ok(String::from_utf8(raw).map_err(|_| format!("{} is not valid UTF-8 text", path.display())))
 }
 
 /// 用系统默认程序打开一篇**已索引**文档。
@@ -1126,6 +1217,46 @@ mod tests {
         let normalized = normalize_requested_path(path.to_str().unwrap()).unwrap();
         assert!(normalized.is_absolute());
         assert_eq!(normalized, path.canonicalize().unwrap());
+    }
+
+    /// docx 预览必须返回抽取后的文本，而不是把 ZIP 当 UTF-8 读。
+    ///
+    /// 线上真实故障：已索引的 `.docx` 点开预览时 `read_to_string` 直接报
+    /// `stream did not contain valid UTF-8`，接口返回 500。
+    #[cfg(feature = "docx")]
+    #[test]
+    fn docx_preview_returns_extracted_text() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/basic.docx");
+        let content = read_preview_content(&fixture)
+            .expect("读取预览不应失败")
+            .expect("docx 应有可预览文本");
+        assert!(
+            content.contains("第一段：这是中文测试，包含标点。"),
+            "{content}"
+        );
+    }
+
+    /// 抽取不出文本的文件（扫描件 PDF）应作为可读错误返回，而不是 500。
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn empty_pdf_preview_reports_no_text() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/empty.pdf");
+        let error = read_preview_content(&fixture)
+            .expect("读取预览不应失败")
+            .expect_err("空 PDF 不应返回正文");
+        assert!(error.contains("no extractable text"), "{error}");
+    }
+
+    /// 非 UTF-8 的文本文件应给出明确错误，而不是把二进制当字符串。
+    #[test]
+    fn non_utf8_text_preview_is_rejected() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("bad.txt");
+        std::fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
+        let error = read_preview_content(&path)
+            .expect("读取预览不应失败")
+            .expect_err("非 UTF-8 文本应被拒绝");
+        assert!(error.contains("not valid UTF-8"), "{error}");
     }
 
     /// `open_with_system` 应把路径作为**单个参数**交给系统命令，不拼 shell。
