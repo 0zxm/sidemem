@@ -7,6 +7,12 @@
 - Rust 2024 edition toolchain
 - An OpenAI-compatible API key for embedding and question-answering operations
 
+## Install
+
+Prebuilt binaries for macOS (Apple Silicon / Intel) and Linux (x86_64 / arm64) are attached to each [release](https://github.com/0zxm/sidemem/releases). Download the archive for your platform, extract it, and run `./sidemem`.
+
+Each archive contains the `sidemem` binary, the `statics/` web assets, `config.example.toml`, and the license files.
+
 ## Build
 
 ```sh
