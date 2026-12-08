@@ -145,6 +145,8 @@ overlap_tokens = 60
 | `LLM_MODEL` | LLM 模型 | `gpt-4o-mini` |
 | `SIDEMEM_DB` | 数据库路径 | 二进制同级 `sidemem.db` |
 | `SIDEMEM_CONFIG` | 配置文件路径 | 二进制同级 `config.toml` |
+| `SIDEMEM_HYBRID_VEC_WEIGHT` | 混合检索中向量召回的融合权重 | `0.5` |
+| `SIDEMEM_HYBRID_FTS_WEIGHT` | 混合检索中关键词（BM25）召回的融合权重 | `0.5` |
 | `OPENAI_API_KEY` | 旧版共享 Key | 无 |
 | `OPENAI_BASE_URL` | 旧版共享地址 | `https://api.openai.com/v1` |
 | `OPENAI_EMBEDDING_MODEL` | 旧版 Embedding 模型 | `text-embedding-3-small` |

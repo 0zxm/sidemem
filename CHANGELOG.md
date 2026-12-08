@@ -49,6 +49,7 @@
 
 ### Changed
 
+- 混合检索由 RRF 名次融合改为**归一化分数加权融合**：向量距离映射为 `1/(1+d)`，BM25 以本批次最优值归一，默认权重 0.5/0.5；可用 `SIDEMEM_HYBRID_VEC_WEIGHT` / `SIDEMEM_HYBRID_FTS_WEIGHT` 在评测集上扫参，融合后的 `score` 落在 [0, 1]。
 - 内容哈希改为基于**原始字节**（此前是「UTF-8 解码后的文本」）。对合法 UTF-8 的文本文件两者逐字节相同，**存量库不会因此全量重索引**；对 PDF / Word 来说，未变化的文件连抽取都不用做，直接跳过。
 - `cl100k_base()` 改为 `OnceLock` 全局复用：此前每索引一个文件就重新构造一次 BPE 合并表，实测约 29 ms/次，1000 个文件白烧近 30 秒——比抽取 PDF 本身还贵。
 - 不受支持的扩展名错误文案由 `only .md and .txt files are supported: <path>` 改为 `unsupported file type: <path>; supported: .md, .txt, .pdf, .docx, .doc`，扩展名清单与识别逻辑同源生成，不会再漂移。

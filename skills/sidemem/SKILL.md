@@ -13,7 +13,7 @@ description: 使用 sidemem CLI / MCP 驱动个人与项目的「旁支知识库
    - 所有长期知识、领域资料、排障经验、宿主画像都以纯文本 `.md` / `.txt` 形式保存在受控文件夹中，人类可读、可 Git 版本化、可随时编辑。
    - `sidemem.db`（单文件 SQLite + `sqlite-vec` 向量 + FTS5 全文索引）作为旁支加速层，通过 `sidemem add` 增量同步（基于 SHA-256 哈希自动跳过未变更文件）。
 2. **双模检索：精准片段召回（`search`）+ 专用知识融合问答（`ask`）**
-   - **`sidemem search`**：混合检索（向量语义 + FTS5 关键词 + RRF 融合），**CLI 始终输出完整未截断原文与精确行号（`:Lxx-Lyy`）**，专为 Agent 高速获取上下文而设计。
+   - **`sidemem search`**：混合检索（向量语义 + FTS5 关键词 + 加权融合），**CLI 始终输出完整未截断原文与精确行号（`:Lxx-Lyy`）**，专为 Agent 高速获取上下文而设计。
    - **`sidemem ask`**：将召回的专用知识搭配独立配置的 LLM 直接生成带 `[编号]` 来源引用的答案，适合快速定性问答。
 3. **Agent 自治维护与宿主共生（Host Profiling & Self-Maintained Vault）**
    - Agent 不仅「只读」查库，还负责**主动维护一个长期演进的 Markdown 知识文件夹**。
@@ -118,7 +118,7 @@ MCP Server 配置示例（供宿主需要时提供）：
 # 1. 索引单个文件或递归索引整个知识库目录（自动遵循 .gitignore，支持 .md / .txt / .pdf / .docx / .doc）
 sidemem add ~/.sidemem/vault --db ~/.sidemem/life.db
 
-# 2. 混合检索（向量 + FTS5 全文 + RRF 融合，-k 范围 1..=100，默认 5）
+# 2. 混合检索（向量 + FTS5 全文 + 加权融合，-k 范围 1..=100，默认 5）
 sidemem search "宿主偏好的错误处理风格与 API 契约规范" -k 5 --db ~/.sidemem/life.db
 
 # 3. RAG 问答（检索 + LLM 综合回答）
@@ -146,7 +146,7 @@ sidemem add ~/.sidemem/vault --prune --db ~/.sidemem/life.db
 
 - `:L42-L58` 是该 chunk 在源文件中的行范围（单行为 `:L42`），**可直接用于 `read` 定位原文件**。
 - `distance` 为向量距离，越小越接近；纯关键词命中（未进入向量召回）时显示 `n/a`。
-- `score` 为 RRF 融合分数，越大排名越靠前。
+- `score` 为融合分数（0~1），越大排名越靠前。
 - 无命中时输出 `No matching documents found.`。
 
 ---
@@ -167,7 +167,7 @@ sidemem add ~/.sidemem/vault --prune --db ~/.sidemem/life.db
 
 当需要将新知识写入维护文件夹时，编写方式应适配 `sidemem` 的切分器（默认 `chunk_tokens = 400`, `max_chunk_tokens = 500`, `overlap_tokens = 60`）：
 1. **章节自包含**：每个二级/三级标题（`##` / `###`）尽量控制在 200~450 Token 内，并在小标题中直接包含核心实体词（例如写 `## sidemem 数据库维度冲突排障` 而不是只写 `## 常见问题`），这样无论切到哪个 chunk 都自带明确语义锚点。
-2. **关键词与语义并重**：由于 `sidemem` 采用 `sqlite-vec` 向量 + `FTS5` 关键词 RRF 混合检索，在笔记中同时保留**自然语言描述**（利好向量召回）与**精确术语/命令/错误码/文件名**（利好 FTS5 召回）。
+2. **关键词与语义并重**：由于 `sidemem` 采用 `sqlite-vec` 向量 + `FTS5` 关键词加权混合检索，在笔记中同时保留**自然语言描述**（利好向量召回）与**精确术语/命令/错误码/文件名**（利好 FTS5 召回）。
 3. **坚持增量演进而非堆砌垃圾**：
    - 更新宿主画像或既有主题时，**先读取并编辑更新原有 `.md` 文件**，合并同类项、订正过时结论，而不是每次都新建零碎文件。
    - 若彻底删除或重命名了某个 `.md` 文件，必须清理其旧索引：单篇用 `sidemem remove <旧路径>`；批量整理（合并、归档、改名多个文件）后直接跑 `sidemem prune <目录>` 一次性清扫，避免留下检索得到、却已不存在的「幽灵知识」。

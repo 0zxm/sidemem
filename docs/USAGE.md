@@ -303,7 +303,7 @@ sidemem search <QUERY> [-k <LIMIT>]
 
 1. **向量召回**：用 Embedding 模型编码查询，在 `sqlite-vec` 中做相似度检索。
 2. **全文召回**：用 SQLite FTS5 对 chunk 文本做关键词匹配。
-3. **RRF 融合**：对两路结果的排名做 Reciprocal Rank Fusion 合并，兼顾语义相似与精确关键词命中。
+3. **加权融合**：把向量相似度与 FTS5 的 BM25 分数分别归一化后加权合并（默认 0.5/0.5，可用 `SIDEMEM_HYBRID_VEC_WEIGHT` / `SIDEMEM_HYBRID_FTS_WEIGHT` 调整），兼顾语义相似与精确关键词命中。
 
 因此像函数名 `split_text_with_options`、错误码、专有名词这类查询，比纯向量检索命中率更高。
 
@@ -337,7 +337,7 @@ Web 端则默认展示截断预览（见 [web Web 控制台](#web-web-控制台)
 
 - 来源中的 `:L42-L58` 表示该 chunk 在源文件中的行范围；单行时为 `:L42`。
 - `distance` 为向量空间距离，越小越接近。
-- `score` 为 RRF 融合分数，越大排名越靠前。
+- `score` 为融合分数（0~1），越大排名越靠前。
 
 无命中时输出 `No matching documents found.`。
 

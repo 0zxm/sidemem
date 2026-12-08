@@ -1,4 +1,4 @@
-use std::{path::Path, sync::Once};
+use std::{env, path::Path, sync::Once};
 
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -32,6 +32,50 @@ pub struct SearchHit {
     #[allow(dead_code)]
     pub doc_metadata: serde_json::Value,
     pub chunk_metadata: serde_json::Value,
+}
+
+/// 向量召回与关键词召回的融合权重。
+///
+/// 默认 0.5/0.5。评测调参时可用环境变量覆盖，避免为每个权重重新编译：
+/// `SIDEMEM_HYBRID_VEC_WEIGHT` 与 `SIDEMEM_HYBRID_FTS_WEIGHT`（非负有限数）。
+#[derive(Debug, Clone, Copy)]
+struct HybridWeights {
+    vector: f64,
+    fts: f64,
+}
+
+impl Default for HybridWeights {
+    fn default() -> Self {
+        Self {
+            vector: 0.5,
+            fts: 0.5,
+        }
+    }
+}
+
+impl HybridWeights {
+    fn from_env() -> Self {
+        let mut weights = Self::default();
+        if let Some(value) = env_weight("SIDEMEM_HYBRID_VEC_WEIGHT") {
+            weights.vector = value;
+        }
+        if let Some(value) = env_weight("SIDEMEM_HYBRID_FTS_WEIGHT") {
+            weights.fts = value;
+        }
+        // 两个都为 0 会让分数永远为 0、排序退化为哈希序，退回默认值。
+        if weights.vector == 0.0 && weights.fts == 0.0 {
+            Self::default()
+        } else {
+            weights
+        }
+    }
+}
+
+fn env_weight(key: &str) -> Option<f64> {
+    env::var(key)
+        .ok()
+        .and_then(|value| value.parse::<f64>().ok())
+        .filter(|value| value.is_finite() && *value >= 0.0)
 }
 
 impl Database {
@@ -274,12 +318,25 @@ impl Database {
         self.search_hybrid("", query_vector, limit)
     }
 
-    /// 混合检索（向量相似度 + FTS5 全文搜索，基于 RRF 融合打分）
+    /// 混合检索（向量相似度 + FTS5 全文搜索，按归一化分数加权融合）。
+    ///
+    /// 权重读取环境变量；需要显式指定权重的场景（测试、评测）用
+    /// `search_hybrid_with_weights`。
     pub fn search_hybrid(
         &self,
         query_text: &str,
         query_vector: &[f32],
         limit: usize,
+    ) -> Result<Vec<SearchHit>> {
+        self.search_hybrid_with_weights(query_text, query_vector, limit, HybridWeights::from_env())
+    }
+
+    fn search_hybrid_with_weights(
+        &self,
+        query_text: &str,
+        query_vector: &[f32],
+        limit: usize,
+        weights: HybridWeights,
     ) -> Result<Vec<SearchHit>> {
         if limit == 0 {
             return Ok(Vec::new());
@@ -299,10 +356,12 @@ impl Database {
         }
 
         struct Candidate {
+            chunk_id: i64,
             path: String,
             content: String,
             distance: Option<f64>,
-            rrf_score: f64,
+            /// FTS5 的 BM25 原始分数（越负越好）；纯向量召回为 `None`。
+            fts_score: Option<f64>,
             doc_metadata: serde_json::Value,
             chunk_metadata: serde_json::Value,
         }
@@ -341,19 +400,19 @@ impl Database {
                 ))
             })?;
 
-        for (rank, row) in vec_rows.enumerate() {
+        for row in vec_rows {
             let (chunk_id, path, content, distance, doc_meta_raw, chunk_meta_raw) = row?;
             let doc_meta = serde_json::from_str(&doc_meta_raw).unwrap_or(serde_json::Value::Null);
             let chunk_meta =
                 serde_json::from_str(&chunk_meta_raw).unwrap_or(serde_json::Value::Null);
-            let rrf = 1.0 / (60.0 + (rank + 1) as f64);
             candidates.insert(
                 chunk_id,
                 Candidate {
+                    chunk_id,
                     path,
                     content,
                     distance: Some(distance),
-                    rrf_score: rrf,
+                    fts_score: None,
                     doc_metadata: doc_meta,
                     chunk_metadata: chunk_meta,
                 },
@@ -364,9 +423,9 @@ impl Database {
         let fts_query = sanitize_fts5_query(query_text);
         if !fts_query.is_empty()
             && let Ok(mut fts_stmt) = self.connection.prepare(
-                "SELECT c.id, d.path, c.content, d.metadata, c.metadata
-                 FROM chunks_fts f
-                 JOIN chunks c ON c.id = f.rowid
+                "SELECT c.id, d.path, c.content, bm25(chunks_fts), d.metadata, c.metadata
+                 FROM chunks_fts
+                 JOIN chunks c ON c.id = chunks_fts.rowid
                  JOIN documents d ON d.id = c.document_id
                  WHERE chunks_fts MATCH ?1
                  ORDER BY rank
@@ -376,16 +435,24 @@ impl Database {
                 let chunk_id: i64 = row.get(0)?;
                 let path: String = row.get(1)?;
                 let content: String = row.get(2)?;
-                let doc_meta_raw: String = row.get(3)?;
-                let chunk_meta_raw: String = row.get(4)?;
-                Ok((chunk_id, path, content, doc_meta_raw, chunk_meta_raw))
+                let bm25_score: f64 = row.get(3)?;
+                let doc_meta_raw: String = row.get(4)?;
+                let chunk_meta_raw: String = row.get(5)?;
+                Ok((
+                    chunk_id,
+                    path,
+                    content,
+                    bm25_score,
+                    doc_meta_raw,
+                    chunk_meta_raw,
+                ))
             })
         {
-            for (rank, row) in fts_rows.enumerate() {
-                if let Ok((chunk_id, path, content, doc_meta_raw, chunk_meta_raw)) = row {
-                    let rrf = 1.0 / (60.0 + (rank + 1) as f64);
+            for row in fts_rows {
+                if let Ok((chunk_id, path, content, bm25_score, doc_meta_raw, chunk_meta_raw)) = row
+                {
                     if let Some(existing) = candidates.get_mut(&chunk_id) {
-                        existing.rrf_score += rrf;
+                        existing.fts_score = Some(bm25_score);
                     } else {
                         let doc_meta =
                             serde_json::from_str(&doc_meta_raw).unwrap_or(serde_json::Value::Null);
@@ -394,11 +461,12 @@ impl Database {
                         candidates.insert(
                             chunk_id,
                             Candidate {
+                                chunk_id,
                                 path,
                                 content,
                                 // 纯关键词命中没有向量距离，留空而不是伪造一个 1.0。
                                 distance: None,
-                                rrf_score: rrf,
+                                fts_score: Some(bm25_score),
                                 doc_metadata: doc_meta,
                                 chunk_metadata: chunk_meta,
                             },
@@ -408,24 +476,67 @@ impl Database {
             }
         }
 
-        let mut hit_list: Vec<Candidate> = candidates.into_values().collect();
-        // 按照 RRF 综合评分由高到低排序
+        // 3. 分数融合：向量距离转相似度，BM25 以本批次最优值为基准归一化。
+        //
+        // 向量用 1/(1+distance)：L2 距离没有上界，这个映射单调且有界；
+        // BM25 是负数（越负越相关），除以最负值后落在 (0, 1]。
+        // 最后按实际参与的两路权重和归一化，保证 score 落在 [0, 1]。
+        let best_fts = candidates
+            .values()
+            .filter_map(|candidate| candidate.fts_score)
+            .fold(f64::INFINITY, f64::min);
+        let has_fts = best_fts.is_finite() && best_fts < 0.0;
+        let has_vector = candidates
+            .values()
+            .any(|candidate| candidate.distance.is_some());
+        let total_weight = weights.vector * if has_vector { 1.0 } else { 0.0 }
+            + weights.fts * if has_fts { 1.0 } else { 0.0 };
+        let total_weight = if total_weight > 0.0 {
+            total_weight
+        } else {
+            1.0
+        };
+
+        let mut hit_list: Vec<(f64, Candidate)> = candidates
+            .into_values()
+            .map(|candidate| {
+                let vector_similarity = candidate
+                    .distance
+                    .map(|distance| 1.0 / (1.0 + distance.max(0.0)))
+                    .unwrap_or(0.0);
+                let fts_strength = candidate
+                    .fts_score
+                    .filter(|_| has_fts)
+                    .map(|score| (score / best_fts).clamp(0.0, 1.0))
+                    .unwrap_or(0.0);
+                let score = (weights.vector * vector_similarity + weights.fts * fts_strength)
+                    / total_weight;
+                (score, candidate)
+            })
+            .collect();
+
+        // 按融合分数由高到低排序。
+        //
+        // 同分时的规则必须确定：HashMap 的遍历顺序不稳定，若只比分数，
+        // 同一查询的多条结果顺序会漂移。这里让关键词命中的片段优先
+        // （精确词命中比同分的纯语义命中更可解释），再按 chunk_id 兜底。
         hit_list.sort_by(|a, b| {
-            b.rrf_score
-                .partial_cmp(&a.rrf_score)
+            b.0.partial_cmp(&a.0)
                 .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| b.1.fts_score.is_some().cmp(&a.1.fts_score.is_some()))
+                .then_with(|| a.1.chunk_id.cmp(&b.1.chunk_id))
         });
         hit_list.truncate(limit);
 
         Ok(hit_list
             .into_iter()
-            .map(|c| SearchHit {
-                path: c.path,
-                content: c.content,
-                distance: c.distance,
-                score: c.rrf_score,
-                doc_metadata: c.doc_metadata,
-                chunk_metadata: c.chunk_metadata,
+            .map(|(score, candidate)| SearchHit {
+                path: candidate.path,
+                content: candidate.content,
+                distance: candidate.distance,
+                score,
+                doc_metadata: candidate.doc_metadata,
+                chunk_metadata: candidate.chunk_metadata,
             })
             .collect())
     }
@@ -986,9 +1097,81 @@ mod tests {
         .unwrap();
 
         // 即使向量靠近 Python，如果关键词是 SQLite，通过 hybrid 搜索会匹配并提升排名
-        let hits = db.search_hybrid("SQLite", &[0.1, 0.9], 2).unwrap();
+        let hits = db
+            .search_hybrid_with_weights("SQLite", &[0.1, 0.9], 2, HybridWeights::default())
+            .unwrap();
         assert_eq!(hits.len(), 2);
         assert!(hits[0].content.contains("SQLite"));
+    }
+
+    /// 融合权重应能在两路召回之间切换排序，且归一化后分数落在 [0, 1]。
+    #[test]
+    fn fusion_weights_switch_between_vector_and_keyword_hits() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&directory.path().join("test.db")).unwrap();
+        let chunks = vec![
+            Chunk::new("alpha keyword", 0, 1, 1),
+            Chunk::new("beta other", 1, 2, 2),
+        ];
+        // alpha 在向量上离查询很远但命中关键词；beta 相反。
+        let vectors = vec![vec![1.0, 0.0], vec![0.0, 1.0]];
+        db.upsert_document(
+            Path::new("/tmp/doc.md"),
+            "hash",
+            &serde_json::json!({}),
+            &chunks,
+            &vectors,
+            "test-model",
+        )
+        .unwrap();
+
+        let query = "alpha";
+        let query_vector = [0.0, 1.0];
+
+        let by_vector = db
+            .search_hybrid_with_weights(
+                query,
+                &query_vector,
+                2,
+                HybridWeights {
+                    vector: 1.0,
+                    fts: 0.0,
+                },
+            )
+            .unwrap();
+        assert!(
+            by_vector[0].content.contains("beta"),
+            "纯向量权重下应由向量最近的 beta 排第一"
+        );
+
+        let by_fts = db
+            .search_hybrid_with_weights(
+                query,
+                &query_vector,
+                2,
+                HybridWeights {
+                    vector: 0.0,
+                    fts: 1.0,
+                },
+            )
+            .unwrap();
+        assert!(
+            by_fts[0].content.contains("alpha"),
+            "纯关键词权重下应由关键词命中的 alpha 排第一"
+        );
+
+        let balanced = db
+            .search_hybrid_with_weights(query, &query_vector, 2, HybridWeights::default())
+            .unwrap();
+        assert!(
+            balanced[0].content.contains("alpha"),
+            "默认权重下两路都命中的 alpha 应排第一"
+        );
+        assert!(
+            balanced.iter().all(|hit| (0.0..=1.0).contains(&hit.score)),
+            "归一化后的分数应落在 [0, 1]：{:?}",
+            balanced.iter().map(|hit| hit.score).collect::<Vec<_>>()
+        );
     }
 
     /// 纯关键词命中的片段没有向量距离，`distance` 必须是 `None`。
@@ -1026,7 +1209,9 @@ mod tests {
 
         // limit = 5 → candidate_k = 10，12 个 filler 占满向量召回的 10 个名额，
         // 第 0 个 chunk 只能通过 FTS 关键词召回进入候选池（rank 0，排进前 5）。
-        let hits = db.search_hybrid("retry", &[1.0, 0.0], 5).unwrap();
+        let hits = db
+            .search_hybrid_with_weights("retry", &[1.0, 0.0], 5, HybridWeights::default())
+            .unwrap();
 
         let fts_only = hits
             .iter()
