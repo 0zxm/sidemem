@@ -1,0 +1,114 @@
+{
+  "version": 1,
+  "corpus": [
+    "README.md",
+    "docs/USAGE.md",
+    "docs/CONFIGURATION.md",
+    "skills/sidemem/SKILL.md"
+  ],
+  "queries": [
+    {
+      "id": "prune-no-api",
+      "query": "prune 命令为什么不调用 API",
+      "relevant": [{ "path": "docs/USAGE.md", "quote": "不调用任何 API，纯本地操作" }]
+    },
+    {
+      "id": "ghost-index",
+      "query": "幽灵索引是怎么产生的",
+      "relevant": [{ "path": "docs/USAGE.md", "quote": "被删文件会变成" }]
+    },
+    {
+      "id": "web-port",
+      "query": "web 控制台默认监听哪个端口",
+      "relevant": [{ "path": "docs/USAGE.md", "quote": "7788" }]
+    },
+    {
+      "id": "mcp-protocol",
+      "query": "MCP server 用什么协议通信",
+      "relevant": [{ "path": "docs/USAGE.md", "quote": "JSON-RPC 2.0" }]
+    },
+    {
+      "id": "scanned-pdf",
+      "query": "扫描件 PDF 没有文本层怎么办",
+      "relevant": [{ "path": "docs/USAGE.md", "quote": "扫描件没有文本层" }]
+    },
+    {
+      "id": "incremental-skip",
+      "query": "增量索引怎么跳过没变化的文件",
+      "relevant": [{ "path": "docs/USAGE.md", "quote": "数据库中的哈希一致，直接跳过" }]
+    },
+    {
+      "id": "embedding-dimensions",
+      "query": "embedding_dimensions 不配置会怎样",
+      "relevant": [{ "path": "docs/CONFIGURATION.md", "quote": "未配置时不发送" }]
+    },
+    {
+      "id": "config-priority",
+      "query": "配置优先级里旧版共享环境变量排第几",
+      "relevant": [{ "path": "docs/CONFIGURATION.md", "quote": "旧版共享环境变量" }]
+    },
+    {
+      "id": "ollama-endpoint",
+      "query": "本地 ollama 的 embedding 地址是什么",
+      "relevant": [{ "path": "docs/CONFIGURATION.md", "quote": "http://localhost:11434/v1" }]
+    },
+    {
+      "id": "chunk-overlap",
+      "query": "chunk 之间的重叠 token 数默认多少",
+      "relevant": [{ "path": "docs/CONFIGURATION.md", "quote": "相邻 chunk 的回退重叠 Token 数" }]
+    },
+    {
+      "id": "switch-model",
+      "query": "更换嵌入模型后数据库怎么处理",
+      "relevant": [{ "path": "docs/CONFIGURATION.md", "quote": "使用新的数据库文件" }]
+    },
+    {
+      "id": "search-vs-ask",
+      "query": "什么时候该用 search 而不是 ask",
+      "relevant": [
+        { "path": "skills/sidemem/SKILL.md", "quote": "你在自己推理" },
+        { "path": "skills/sidemem/SKILL.md", "quote": "Agent 自身正在推理" }
+      ]
+    },
+    {
+      "id": "writable-notes",
+      "query": "写笔记时怎样让章节更容易被检索",
+      "relevant": [{ "path": "skills/sidemem/SKILL.md", "quote": "章节自包含" }]
+    },
+    {
+      "id": "consult-first",
+      "query": "agent 遇到没见过的术语先做什么",
+      "relevant": [{ "path": "skills/sidemem/SKILL.md", "quote": "先跑一次检索" }]
+    },
+    {
+      "id": "score-meaning",
+      "query": "search 结果里的 score 表示什么",
+      "relevant": [{ "path": "docs/USAGE.md", "quote": "融合分数（0~1）" }]
+    },
+    {
+      "id": "mcp-tools",
+      "query": "MCP 暴露了哪些工具",
+      "relevant": [{ "path": "docs/USAGE.md", "quote": "sidemem_prune" }]
+    },
+    {
+      "id": "db-relative-path",
+      "query": "数据库相对路径以哪个目录为基准",
+      "relevant": [{ "path": "docs/CONFIGURATION.md", "quote": "配置文件所在目录" }]
+    },
+    {
+      "id": "fullwidth-normalize",
+      "query": "全角字母和表意空格怎么处理",
+      "relevant": [{ "path": "docs/USAGE.md", "quote": "全角字母数字与表意空格" }]
+    },
+    {
+      "id": "radical-feng",
+      "query": "PDF 里的部首字符会导致风控搜不到吗",
+      "relevant": [{ "path": "docs/USAGE.md", "quote": "命中为 0" }]
+    },
+    {
+      "id": "ask-no-hits",
+      "query": "ask 没有召回结果时会调用大模型吗",
+      "relevant": [{ "path": "docs/USAGE.md", "quote": "不会调用 LLM" }]
+    }
+  ]
+}
