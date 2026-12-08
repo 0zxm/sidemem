@@ -114,3 +114,12 @@ sidemem prune                  # drop indexes whose source files are gone
     - `sidemem_prune(path?: string)`: Drop indexes whose source files no longer exist on disk. ✅
     - `sidemem_list()`: Inspect indexed documents and chunk statistics. ✅
   - **Skill / Extension Suite**: ✅ Shipped as [`skills/sidemem/SKILL.md`](skills/sidemem/SKILL.md), which teaches agents when to consult, how to author retrievable Markdown, and how to keep the vault in sync.
+
+## License
+
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- MIT license ([LICENSE-MIT](LICENSE-MIT))
+
+at your option.
