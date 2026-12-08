@@ -191,15 +191,30 @@ fn opt_limit(args: &Value) -> Result<usize> {
 ///
 /// 索引流程本身在 `indexer` 模块中，与 CLI 共用同一实现，
 /// 这里只负责把结果拼成 Agent 可读的多行文本。
+///
+/// 跳过与失败必须一并返回：agent 需要知道哪些文件**没有**进库，
+/// 否则会误以为整个目录都已可检索。
 fn report_index(outcome: crate::indexer::IndexOutcome) -> Result<String> {
     if !outcome.found_files {
-        return Ok("No .md or .txt files found.".to_owned());
+        return Ok("No supported files found.".to_owned());
     }
     let mut lines: Vec<String> = outcome
         .indexed
         .iter()
         .map(|(path, chunks)| format!("Indexed {} ({} chunks)", path.display(), chunks))
         .collect();
+    lines.extend(
+        outcome
+            .skipped
+            .iter()
+            .map(|item| format!("Skipped {}: {}", item.path.display(), item.reason)),
+    );
+    lines.extend(
+        outcome
+            .failed
+            .iter()
+            .map(|item| format!("Failed {}: {}", item.path.display(), item.reason)),
+    );
     lines.push(outcome.summary());
     Ok(lines.join("\n"))
 }
@@ -243,7 +258,7 @@ fn tools_schema() -> Value {
         },
         {
             "name": "sidemem_add",
-            "description": "Index or update a .md/.txt file or directory into sidemem (skips unchanged files via SHA-256).",
+            "description": "Index or update a .md/.txt/.pdf/.docx/.doc file or directory into sidemem (skips unchanged files via SHA-256). PDF and Word files are extracted to text first; scanned documents without a text layer are reported as skipped.",
             "inputSchema": path_schema
         },
         {

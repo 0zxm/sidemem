@@ -1,5 +1,7 @@
+use std::sync::OnceLock;
+
 use serde::{Deserialize, Serialize};
-use tiktoken_rs::cl100k_base;
+use tiktoken_rs::{CoreBPE, cl100k_base};
 
 /// 默认目标 Token 块大小（约 400 Tokens，对应学术界/工业界最佳检索召回黄金区间）
 pub const DEFAULT_CHUNK_TOKENS: usize = 400;
@@ -46,6 +48,16 @@ struct SentenceSpan {
     end_byte: usize,
 }
 
+/// 全局复用的 BPE 分词器。
+///
+/// `cl100k_base()` 每次构造要解压并重建合并表，实测约 29 ms。索引是逐文件调用
+/// `split_text_with_options` 的，1000 个文件就要白烧近 30 秒——比抽取 PDF 本身还贵。
+/// 与 `tokenizer.rs` 里的 jieba 一样用 `OnceLock` 只初始化一次。
+fn bpe() -> Option<&'static CoreBPE> {
+    static BPE: OnceLock<Option<CoreBPE>> = OnceLock::new();
+    BPE.get_or_init(|| cl100k_base().ok()).as_ref()
+}
+
 /// 将文档切分为语义完整的 Chunk 列表（包含起始行号、元数据）。
 /// 算法特性：
 /// 1. 基于 tiktoken (cl100k_base) 精确度量 Token。
@@ -64,9 +76,9 @@ pub fn split_text_with_options(
         return Vec::new();
     }
 
-    let bpe = match cl100k_base() {
-        Ok(b) => b,
-        Err(_) => {
+    let bpe = match bpe() {
+        Some(b) => b,
+        None => {
             // 极低概率降级处理：直接按字符估算
             return split_text_fallback(text);
         }

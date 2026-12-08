@@ -4,6 +4,17 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
+[features]
+# 文档抽取按格式分层：默认全开，`--no-default-features` 退回只支持 .md/.txt 的最小二进制。
+default = ["pdf", "docx", "doc"]
+# PDF：中文 PDF 普遍是 CID 字体 + CMap 映射，需要 adobe-cmap-parser 才能正确还原。
+pdf = ["dep:pdf-extract", "dep:unicode-normalization"]
+# DOCX：OOXML 就是 ZIP + XML，手写解压与遍历即可，无需通用 Word 库。
+docx = ["dep:zip", "dep:roxmltree", "dep:unicode-normalization"]
+# DOC（Word 97-2003）：piece table + CFB 复合文档自己实现易出错，交给 rwml；
+# 关掉它的默认特性，只用 .doc 读取能力（实测仅多 6 个依赖、约 0.3 MB）。
+doc = ["dep:rwml", "dep:unicode-normalization"]
+
 [dependencies]
 anyhow = "1"
 clap = { version = "4.6", features = ["derive", "env"] }
@@ -25,6 +36,17 @@ tower-http = { version = "0.6", features = ["trace"] }
 futures-util = "0.3"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# ── 文档抽取（均为可选，由上面的 feature 控制） ──
+# 精确锁版本：rwml 仍是 0.1.x，API 尚未稳定；升级后必须重跑 tests/fixtures 下的抽取测试。
+pdf-extract = { version = "=0.12.1", optional = true }
+rwml = { version = "=0.1.5", default-features = false, optional = true }
+# zip 9 的 deflate-flate2 特性单独使用会编译失败（flate2 要求显式选择后端），
+# 必须选一个后端；zlib-rs 是纯 Rust 实现里最快的。
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"], optional = true }
+roxmltree = { version = "0.21", optional = true }
+# 抽取文本的 NFKC 归一化；已在本项目 pdf-extract 的依赖树里，不产生额外下载。
+unicode-normalization = { version = "0.1", optional = true }
 
 [dev-dependencies]
 tempfile = "3"

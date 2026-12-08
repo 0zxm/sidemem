@@ -1,12 +1,16 @@
 mod chunking;
 mod config;
 mod db;
+mod extract;
 mod indexer;
 mod mcp;
 mod openai;
 mod preview;
 mod progress;
 mod prompt;
+// 只在有抽取特性时参与编译：没有抽取能力就不需要部首映射表。
+#[cfg(any(feature = "pdf", feature = "docx", feature = "doc"))]
+mod radicals;
 mod search;
 mod tokenizer;
 mod web;
@@ -46,7 +50,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Add or update a Markdown/text file or recursively scan a directory.
+    /// Add or update a Markdown/text/PDF/Word file, or recursively scan a directory.
     Add {
         path: PathBuf,
         /// Also remove indexed documents under this directory that no longer exist on disk.
@@ -169,13 +173,21 @@ fn main() -> Result<()> {
 ///
 /// 索引流程本身在 `indexer` 模块中，CLI 与 MCP 共用；
 /// 这里只负责把结果渲染成 CLI 的输出格式。
+///
+/// 跳过与失败的原因写 **stderr**：stdout 面向 agent 解析，只保留结果与汇总。
 fn report_index(outcome: IndexOutcome) {
     if !outcome.found_files {
-        println!("No .md or .txt files found.");
+        println!("No supported files found.");
         return;
     }
     for (path, chunks) in &outcome.indexed {
         println!("Indexed {} ({} chunks)", path.display(), chunks);
+    }
+    for item in &outcome.skipped {
+        eprintln!("Skipped {}: {}", item.path.display(), item.reason);
+    }
+    for item in &outcome.failed {
+        eprintln!("Failed {}: {}", item.path.display(), item.reason);
     }
     println!("{}", outcome.summary());
 }

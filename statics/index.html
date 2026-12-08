@@ -962,6 +962,16 @@
       flex: none;
     }
 
+    /* 抽取文档（PDF / Word）的来源标记：行号属于抽取文本，不是源文件真实行 */
+    .source-extracted {
+      font-size: 10.5px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      color: var(--text-tertiary);
+      flex: none;
+    }
+
     /* 回答正文卡片 */
     .answer-card {
       padding: 24px 26px;
@@ -1275,6 +1285,16 @@
       border-radius: 5px;
       background: var(--bg-subtle);
       color: var(--text-secondary);
+      flex: none;
+    }
+
+    /* 抽取文档（PDF / Word）的来源标记：行号属于抽取文本，不是源文件真实行 */
+    .hit-extracted {
+      font-size: 10.5px;
+      padding: 2px 7px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      color: var(--text-tertiary);
       flex: none;
     }
 
@@ -1975,6 +1995,13 @@
       return String(path || '').split('/').pop() || path;
     }
 
+    // 片段是否来自「先抽取再切块」的二进制文档（PDF / Word）。
+    // 这类文档的行号指向抽取出的文本，不是源文件里的真实行。
+    function hitIsExtracted(hit) {
+      const meta = hit && hit.doc_metadata;
+      return !!(meta && meta.source_type === 'extracted_document');
+    }
+
     function formatTime(date) {
       return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
     }
@@ -2508,10 +2535,14 @@
         card.title = hit.path || '';
 
         const lines = lineRange(hit.chunk_metadata);
+        const extracted = hitIsExtracted(hit)
+          ? '<span class="source-extracted" title="行号对应抽取出的文本，不是源文件里的真实行">抽取文本</span>'
+          : '';
         card.innerHTML = `
           <span class="source-num">${index + 1}</span>
           <span class="source-name">${escapeHtml(fileName(hit.path))}</span>
-          ${lines ? `<span class="source-lines">${lines}</span>` : ''}`;
+          ${lines ? `<span class="source-lines">${lines}</span>` : ''}
+          ${extracted}`;
         grid.appendChild(card);
       });
 
@@ -2744,6 +2775,9 @@
         hitsBox.innerHTML = data.hits
           .map((hit, index) => {
             const lines = lineRange(hit.chunk_metadata);
+            const extracted = hitIsExtracted(hit)
+              ? '<span class="hit-extracted" title="行号对应抽取出的文本，不是源文件里的真实行">抽取文本</span>'
+              : '';
             const isLast = index === data.hits.length - 1;
             const more = hit.truncated && !isLast
               ? `<div class="hit-actions"><button class="hit-more" data-index="${index}">展开全文 · 共 ${hit.total_chars} 字</button></div>`
@@ -2758,6 +2792,7 @@
                   <span class="hit-rank">${index + 1}</span>
                   <span class="hit-file" title="${escapeHtml(hit.path)}">${escapeHtml(fileName(hit.path))}</span>
                   ${lines ? `<span class="hit-lines">${lines}</span>` : ''}
+                  ${extracted}
                   ${hasScore ? `
                     <span class="hit-score-wrap" title="相关度得分 ${scoreStr}">
                       <span class="score-bar"><span class="score-fill" style="width:${pct}%"></span></span>
